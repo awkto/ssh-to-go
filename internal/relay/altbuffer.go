@@ -3,27 +3,34 @@ package relay
 import "bytes"
 
 // altBufferStripper is a stateful byte-stream filter that removes the
-// xterm/VT alternate-screen-buffer escape sequences from the SSH stdout
-// before forwarding to the client.
+// xterm/VT escape sequences that would prevent a native client from
+// scrolling its own local scrollback smoothly. Without this filter the
+// client emulator (Android TerminalView, or xterm.js when it opts into
+// mouse=off) ends up forwarding wheel events to tmux as mouse-button
+// reports and tmux falls back to its 5-line-per-wheel copy-mode scroll,
+// which the user perceives as jerky.
 //
-// Native clients ask for ?mouse=off because they handle scrollback locally.
-// Without this filter, TUI programs running inside tmux (claude code, vim,
-// htop, less, …) send \x1b[?1049h on attach which flips the client's
-// emulator to the alt buffer — a buffer with NO scrollback by design —
-// instantly killing the user's ability to scroll into history that was
-// just prefilled via tmux capture-pane.
+// Two families of sequences are stripped:
 //
-// Stripping the alt-buffer switch keeps everything in the main buffer so
-// the inner program's output joins the scrollback transcript naturally.
-// The visual trade-off is that the shell prompt isn't auto-restored when
-// the TUI exits, but for our use case (mostly scrolling, occasional
-// commands) that's acceptable.
+//   - Alt-screen buffer switches. TUI programs (claude code, vim, htop,
+//     less, …) emit \x1b[?1049h on attach which flips the emulator to
+//     the alt buffer — a buffer with NO scrollback by design — instantly
+//     killing the user's ability to scroll into the history that was
+//     just prefilled via tmux capture-pane. Sequences: \x1b[?47h/l,
+//     \x1b[?1047h/l, \x1b[?1049h/l.
 //
-// Sequences stripped (all are CSI ? Pm h/l forms):
+//   - Mouse-tracking enables. tmux with mouse mode on, and most TUIs,
+//     send DECSET 1000/1002/1003/etc to ask the terminal to report wheel
+//     and click events as escape codes. Stripping these means the client
+//     never enters mouse-tracking mode, so its native scroll handler
+//     (xterm.js viewport scrollbar, Android smooth-scroll view) keeps
+//     working. Sequences: \x1b[?9h/l, ?1000–?1003 h/l, ?1005/?1006/?1015
+//     h/l.
 //
-//	\x1b[?47h  / \x1b[?47l    legacy alt screen
-//	\x1b[?1047h / \x1b[?1047l alt screen
-//	\x1b[?1049h / \x1b[?1049l alt screen + cursor save/restore
+// Trade-offs: TUI apps' mouse interactions (vim with `:set mouse=a`,
+// htop click-to-focus, etc.) stop working — acceptable for our
+// scroll-first use case. When a TUI exits, the shell prompt isn't
+// auto-restored; the TUI's last frame stays in scrollback. Cosmetic.
 //
 // Other CSI ? sequences pass through untouched.
 type altBufferStripper struct {
@@ -38,12 +45,30 @@ type altBufferStripper struct {
 const maxSeqLen = 8
 
 var stripSequences = [][]byte{
+	// Alt-screen buffer switches.
 	[]byte("\x1b[?47h"),
 	[]byte("\x1b[?47l"),
 	[]byte("\x1b[?1047h"),
 	[]byte("\x1b[?1047l"),
 	[]byte("\x1b[?1049h"),
 	[]byte("\x1b[?1049l"),
+	// Mouse-tracking enable/disable.
+	[]byte("\x1b[?9h"),
+	[]byte("\x1b[?9l"),
+	[]byte("\x1b[?1000h"),
+	[]byte("\x1b[?1000l"),
+	[]byte("\x1b[?1001h"),
+	[]byte("\x1b[?1001l"),
+	[]byte("\x1b[?1002h"),
+	[]byte("\x1b[?1002l"),
+	[]byte("\x1b[?1003h"),
+	[]byte("\x1b[?1003l"),
+	[]byte("\x1b[?1005h"),
+	[]byte("\x1b[?1005l"),
+	[]byte("\x1b[?1006h"),
+	[]byte("\x1b[?1006l"),
+	[]byte("\x1b[?1015h"),
+	[]byte("\x1b[?1015l"),
 }
 
 // Process consumes a chunk of bytes from the upstream stream and returns
