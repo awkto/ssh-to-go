@@ -122,8 +122,12 @@ function adaptSessions() {
     const createdMs = s.created ? new Date(s.created).getTime() : now;
     const uptimeSec = Math.max(0, Math.floor((now - createdMs) / 1000));
     const icon = iconFor(hostName, s.name);
-    // Real activity / idle timing requires the backend change in issue #20.
-    // For now: attached => "active", otherwise "idle".
+    // tmux's #{session_activity} (server-side, in tmux.Session.Activity)
+    // is the timestamp of the last user/program activity in the session.
+    // Falls back to createdMs for older tmux builds that don't emit it.
+    const activityMs = s.activity ? new Date(s.activity).getTime() : createdMs;
+    const idleSec = Math.max(0, Math.floor((now - activityMs) / 1000));
+    // attached => "active", otherwise "idle" — purely a UI label.
     const activity = s.attached ? 'active' : 'idle';
     const clients = [];
     for (let i = 0; i < (s.attached_clients || 0); i++) {
@@ -136,8 +140,8 @@ function adaptSessions() {
       hostName,
       uptime: formatUptime(uptimeSec),
       activity,
-      lastInput: s.attached ? 'attached' : timeAgo(new Date(createdMs)),
-      idle: activity === 'active' ? 0 : uptimeSec,
+      lastInput: s.attached ? 'attached' : timeAgo(new Date(activityMs)),
+      idle: activity === 'active' ? 0 : idleSec,
       clients,
       pid: null,        // issue #20
       win: s.windows || 1,
@@ -145,6 +149,7 @@ function adaptSessions() {
       iconColor: icon.color || 'indigo',
       starred: !!icon.starred,
       createdMs,
+      activityMs,
       lastAccessedMs,
       _raw: entry,
     };

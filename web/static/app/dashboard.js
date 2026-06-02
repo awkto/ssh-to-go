@@ -158,7 +158,9 @@ const Dashboard = ({
     }
   }, "Actions"))), React.createElement("tbody", null, SESSIONS.slice().sort((a, b) => {
     if (a.starred !== b.starred) return a.starred ? -1 : 1;
-    if (b.lastAccessedMs !== a.lastAccessedMs) return b.lastAccessedMs - a.lastAccessedMs;
+    const aRecent = Math.max(a.activityMs || 0, a.lastAccessedMs || 0);
+    const bRecent = Math.max(b.activityMs || 0, b.lastAccessedMs || 0);
+    if (bRecent !== aRecent) return bRecent - aRecent;
     return b.createdMs - a.createdMs;
   }).slice(0, 20).map(s => React.createElement(SessionRow, {
     key: `${s.hostName}:${s.id}`,

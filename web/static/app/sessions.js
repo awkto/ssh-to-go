@@ -16,6 +16,12 @@ const Sessions = ({
     if (filter === 'favorites' && !s.starred) return false;
     if (search && !s.id.toLowerCase().includes(search.toLowerCase()) && !s.host.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
+  }).sort((a, b) => {
+    if (a.starred !== b.starred) return a.starred ? -1 : 1;
+    const aRecent = Math.max(a.activityMs || 0, a.lastAccessedMs || 0);
+    const bRecent = Math.max(b.activityMs || 0, b.lastAccessedMs || 0);
+    if (bRecent !== aRecent) return bRecent - aRecent;
+    return b.createdMs - a.createdMs;
   });
   return React.createElement("div", null, React.createElement("div", {
     className: "page-head"
