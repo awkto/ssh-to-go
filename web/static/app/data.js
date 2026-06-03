@@ -254,6 +254,13 @@ async function forgetSession(hostName, name) {
   if (!r.ok) throw new Error(await r.text());
   await refresh();
 }
+async function offloadSession(hostName, name) {
+  const r = await authFetch(`/api/hosts/${encodeURIComponent(hostName)}/sessions/${encodeURIComponent(name)}/offload`, {
+    method: 'POST'
+  });
+  if (!r.ok) throw new Error(await r.text());
+  await refresh();
+}
 async function renameSession(hostName, oldName, newName) {
   const r = await authFetch(`/api/hosts/${encodeURIComponent(hostName)}/sessions/${encodeURIComponent(oldName)}`, {
     method: 'PUT',
@@ -323,6 +330,7 @@ Object.assign(window, {
   refresh,
   createSession,
   killSession,
+  offloadSession,
   recreateSession,
   forgetSession,
   renameSession,

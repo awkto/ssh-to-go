@@ -285,10 +285,10 @@ const MissingSessionsPanel = ({
     className: "row gap-3"
   }, React.createElement("h2", {
     style: { color: 'var(--warn, #c89b3c)' }
-  }, "Missing sessions"), React.createElement("span", {
+  }, "Resumable sessions"), React.createElement("span", {
     className: "muted",
     style: { fontSize: 12 }
-  }, "tracked by ssh-to-go but not running on the host — usually a reboot")), React.createElement("span", {
+  }, "tracked but not running — either you offloaded them or the host rebooted")), React.createElement("span", {
     className: "muted mono",
     style: { fontSize: 12 }
   }, missing.length)), React.createElement("table", {
@@ -347,11 +347,20 @@ const SessionRow = ({
   };
   const onKill = async e => {
     e.stopPropagation();
-    if (!confirm(`End session "${s.id}"?`)) return;
+    if (!confirm(`End session "${s.id}"? This forgets it entirely.`)) return;
     try {
       await killSession(s.hostName, s.id);
     } catch (err) {
       alert('end failed: ' + err.message);
+    }
+  };
+  const onOffload = async e => {
+    e.stopPropagation();
+    if (!confirm(`Offload session "${s.id}"? The tmux session is killed but ssh-to-go keeps the working directory so you can resume it from the Resumable sessions panel.`)) return;
+    try {
+      await offloadSession(s.hostName, s.id);
+    } catch (err) {
+      alert('offload failed: ' + err.message);
     }
   };
   const onPickIcon = e => {
@@ -426,6 +435,10 @@ const SessionRow = ({
     onClick: onHandoff,
     title: "Copy SSH handoff command"
   }, "Handoff"), React.createElement("button", {
+    className: "action-btn",
+    onClick: onOffload,
+    title: "Stop tmux but keep tracked so you can resume from the same directory"
+  }, "Offload"), React.createElement("button", {
     className: "action-btn danger",
     onClick: onKill
   }, "End"))));

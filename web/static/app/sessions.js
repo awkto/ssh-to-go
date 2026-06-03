@@ -7,9 +7,23 @@ const Sessions = ({
   const SESSIONS = store.sessions;
   const [filter, setFilter] = React.useState(initialFilter || 'all');
   const [search, setSearch] = React.useState('');
+  const [sortBy, setSortBy] = React.useState(() => localStorage.getItem('sshtogo.sessionSort') || 'activity');
+  React.useEffect(() => { localStorage.setItem('sshtogo.sessionSort', sortBy); }, [sortBy]);
   React.useEffect(() => {
     if (initialFilter) setFilter(initialFilter);
   }, [initialFilter]);
+  const sortComparators = {
+    activity: (a, b) => {
+      const aR = Math.max(a.activityMs || 0, a.lastAccessedMs || 0);
+      const bR = Math.max(b.activityMs || 0, b.lastAccessedMs || 0);
+      if (bR !== aR) return bR - aR;
+      return b.createdMs - a.createdMs;
+    },
+    opened: (a, b) => (b.lastAccessedMs || 0) - (a.lastAccessedMs || 0) || b.createdMs - a.createdMs,
+    created: (a, b) => b.createdMs - a.createdMs,
+    name: (a, b) => a.id.localeCompare(b.id)
+  };
+  const cmp = sortComparators[sortBy] || sortComparators.activity;
   const filtered = SESSIONS.filter(s => {
     if (filter === 'active' && s.activity !== 'active') return false;
     if (filter === 'attached' && s.clients.length === 0) return false;
@@ -18,10 +32,7 @@ const Sessions = ({
     return true;
   }).sort((a, b) => {
     if (a.starred !== b.starred) return a.starred ? -1 : 1;
-    const aRecent = Math.max(a.activityMs || 0, a.lastAccessedMs || 0);
-    const bRecent = Math.max(b.activityMs || 0, b.lastAccessedMs || 0);
-    if (bRecent !== aRecent) return bRecent - aRecent;
-    return b.createdMs - a.createdMs;
+    return cmp(a, b);
   });
   return React.createElement("div", null, React.createElement("div", {
     className: "page-head"
@@ -75,7 +86,19 @@ const Sessions = ({
     style: {
       flex: 1
     }
-  }), React.createElement("span", {
+  }), React.createElement("label", {
+    className: "muted",
+    style: { fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }
+  }, "Sort:", React.createElement("select", {
+    className: "select",
+    style: { padding: '2px 6px', fontSize: 12 },
+    value: sortBy,
+    onChange: e => setSortBy(e.target.value)
+  }, React.createElement("option", { value: "activity" }, "Recent activity"),
+     React.createElement("option", { value: "opened" }, "Recently opened"),
+     React.createElement("option", { value: "created" }, "Newest created"),
+     React.createElement("option", { value: "name" }, "Name (A–Z)"))),
+  React.createElement("span", {
     className: "muted",
     style: {
       fontSize: 12
@@ -134,11 +157,20 @@ const FullSessionRow = ({
   };
   const onKill = async e => {
     e.stopPropagation();
-    if (!confirm(`End session "${s.id}"?`)) return;
+    if (!confirm(`End session "${s.id}"? This forgets it entirely.`)) return;
     try {
       await killSession(s.hostName, s.id);
     } catch (err) {
       alert('end failed: ' + err.message);
+    }
+  };
+  const onOffload = async e => {
+    e.stopPropagation();
+    if (!confirm(`Offload session "${s.id}"? The tmux session is killed but ssh-to-go keeps the working directory so you can resume it from the Resumable sessions panel.`)) return;
+    try {
+      await offloadSession(s.hostName, s.id);
+    } catch (err) {
+      alert('offload failed: ' + err.message);
     }
   };
   const onPickIcon = e => {
@@ -223,6 +255,10 @@ const FullSessionRow = ({
     onClick: onHandoff,
     title: "Copy SSH handoff command"
   }, "Handoff"), React.createElement("button", {
+    className: "action-btn",
+    onClick: onOffload,
+    title: "Stop tmux but keep tracked so you can resume from the same directory"
+  }, "Offload"), React.createElement("button", {
     className: "action-btn danger",
     onClick: onKill
   }, "End"))));

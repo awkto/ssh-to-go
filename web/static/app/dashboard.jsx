@@ -194,8 +194,8 @@ const MissingSessionsPanel = ({ missing }) => {
     <div className="panel" style={{marginBottom:16, borderColor:'var(--warn, #c89b3c)'}}>
       <div className="panel-head">
         <div className="row gap-3">
-          <h2 style={{color:'var(--warn, #c89b3c)'}}>Missing sessions</h2>
-          <span className="muted" style={{fontSize:12}}>tracked by ssh-to-go but not running on the host — usually a reboot</span>
+          <h2 style={{color:'var(--warn, #c89b3c)'}}>Resumable sessions</h2>
+          <span className="muted" style={{fontSize:12}}>tracked but not running — either you offloaded them or the host rebooted</span>
         </div>
         <span className="muted mono" style={{fontSize:12}}>{missing.length}</span>
       </div>
@@ -250,8 +250,13 @@ const SessionRow = ({ session: s, onOpen }) => {
   };
   const onKill = async (e) => {
     e.stopPropagation();
-    if (!confirm(`End session "${s.id}"?`)) return;
+    if (!confirm(`End session "${s.id}"? This forgets it entirely.`)) return;
     try { await killSession(s.hostName, s.id); } catch(err) { alert('end failed: ' + err.message); }
+  };
+  const onOffload = async (e) => {
+    e.stopPropagation();
+    if (!confirm(`Offload session "${s.id}"? The tmux session is killed but ssh-to-go keeps the working directory so you can resume it from the Resumable sessions panel.`)) return;
+    try { await offloadSession(s.hostName, s.id); } catch(err) { alert('offload failed: ' + err.message); }
   };
   const onPickIcon = (e) => {
     e.stopPropagation();
@@ -288,6 +293,7 @@ const SessionRow = ({ session: s, onOpen }) => {
           </button>
           <button className="action-btn primary" onClick={onOpen}>Open</button>
           <button className="action-btn" onClick={onHandoff} title="Copy SSH handoff command">Handoff</button>
+          <button className="action-btn" onClick={onOffload} title="Stop tmux but keep tracked so you can resume from the same directory">Offload</button>
           <button className="action-btn danger" onClick={onKill}>End</button>
         </div>
       </td>

@@ -4,7 +4,23 @@ const Sessions = ({ store, openSession, openNewSession, initialFilter }) => {
   const SESSIONS = store.sessions;
   const [filter, setFilter] = React.useState(initialFilter || 'all');
   const [search, setSearch] = React.useState('');
+  const [sortBy, setSortBy] = React.useState(
+    () => localStorage.getItem('sshtogo.sessionSort') || 'activity'
+  );
+  React.useEffect(() => { localStorage.setItem('sshtogo.sessionSort', sortBy); }, [sortBy]);
   React.useEffect(() => { if (initialFilter) setFilter(initialFilter); }, [initialFilter]);
+  const sortComparators = {
+    activity: (a, b) => {
+      const aR = Math.max(a.activityMs || 0, a.lastAccessedMs || 0);
+      const bR = Math.max(b.activityMs || 0, b.lastAccessedMs || 0);
+      if (bR !== aR) return bR - aR;
+      return b.createdMs - a.createdMs;
+    },
+    opened: (a, b) => (b.lastAccessedMs || 0) - (a.lastAccessedMs || 0) || b.createdMs - a.createdMs,
+    created: (a, b) => b.createdMs - a.createdMs,
+    name: (a, b) => a.id.localeCompare(b.id),
+  };
+  const cmp = sortComparators[sortBy] || sortComparators.activity;
   const filtered = SESSIONS.filter(s => {
     if (filter === 'active' && s.activity !== 'active') return false;
     if (filter === 'attached' && s.clients.length === 0) return false;
@@ -12,13 +28,9 @@ const Sessions = ({ store, openSession, openNewSession, initialFilter }) => {
     if (search && !s.id.toLowerCase().includes(search.toLowerCase()) && !s.host.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
   }).sort((a, b) => {
-    // Starred first, then most-recently-used (tmux activity or our own
-    // last-opened timestamp, whichever is newer).
+    // Starred always pinned on top regardless of secondary sort.
     if (a.starred !== b.starred) return a.starred ? -1 : 1;
-    const aRecent = Math.max(a.activityMs || 0, a.lastAccessedMs || 0);
-    const bRecent = Math.max(b.activityMs || 0, b.lastAccessedMs || 0);
-    if (bRecent !== aRecent) return bRecent - aRecent;
-    return b.createdMs - a.createdMs;
+    return cmp(a, b);
   });
   return (
     <div>
@@ -45,6 +57,15 @@ const Sessions = ({ store, openSession, openNewSession, initialFilter }) => {
           <input placeholder="Filter sessions…" value={search} onChange={e=>setSearch(e.target.value)} />
         </div>
         <div style={{flex:1}}></div>
+        <label className="muted" style={{fontSize:12, display:'flex', alignItems:'center', gap:6}}>
+          Sort:
+          <select className="select" style={{padding:'2px 6px', fontSize:12}} value={sortBy} onChange={e=>setSortBy(e.target.value)}>
+            <option value="activity">Recent activity</option>
+            <option value="opened">Recently opened</option>
+            <option value="created">Newest created</option>
+            <option value="name">Name (A–Z)</option>
+          </select>
+        </label>
         <span className="muted" style={{fontSize:12}}>{filtered.length} shown</span>
       </div>
 
@@ -85,8 +106,13 @@ const FullSessionRow = ({ session: s, onOpen }) => {
   };
   const onKill = async (e) => {
     e.stopPropagation();
-    if (!confirm(`End session "${s.id}"?`)) return;
+    if (!confirm(`End session "${s.id}"? This forgets it entirely.`)) return;
     try { await killSession(s.hostName, s.id); } catch(err) { alert('end failed: ' + err.message); }
+  };
+  const onOffload = async (e) => {
+    e.stopPropagation();
+    if (!confirm(`Offload session "${s.id}"? The tmux session is killed but ssh-to-go keeps the working directory so you can resume it from the Resumable sessions panel.`)) return;
+    try { await offloadSession(s.hostName, s.id); } catch(err) { alert('offload failed: ' + err.message); }
   };
   const onPickIcon = (e) => {
     e.stopPropagation();
@@ -125,6 +151,7 @@ const FullSessionRow = ({ session: s, onOpen }) => {
           </button>
           <button className="action-btn primary" onClick={onOpen}>Open</button>
           <button className="action-btn" onClick={onHandoff} title="Copy SSH handoff command">Handoff</button>
+          <button className="action-btn" onClick={onOffload} title="Stop tmux but keep tracked so you can resume from the same directory">Offload</button>
           <button className="action-btn danger" onClick={onKill}>End</button>
         </div>
       </td>

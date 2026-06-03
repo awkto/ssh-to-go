@@ -256,6 +256,12 @@ async function forgetSession(hostName, name) {
   await refresh();
 }
 
+async function offloadSession(hostName, name) {
+  const r = await authFetch(`/api/hosts/${encodeURIComponent(hostName)}/sessions/${encodeURIComponent(name)}/offload`, { method: 'POST' });
+  if (!r.ok) throw new Error(await r.text());
+  await refresh();
+}
+
 async function renameSession(hostName, oldName, newName) {
   const r = await authFetch(`/api/hosts/${encodeURIComponent(hostName)}/sessions/${encodeURIComponent(oldName)}`, {
     method: 'PUT',
@@ -313,7 +319,7 @@ authFetch('/api/version').then(r => r.json()).then(v => { STORE.version = v.vers
 
 Object.assign(window, {
   STORE, useStore, refresh,
-  createSession, killSession, recreateSession, forgetSession,
+  createSession, killSession, offloadSession, recreateSession, forgetSession,
   renameSession, getHandoff,
   setSessionIconPatch, addHost, scanAll, openTerminal,
   timeAgo, formatUptime,
