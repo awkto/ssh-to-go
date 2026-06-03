@@ -114,7 +114,7 @@ function allMissingSessions() {
 
 function adaptSessions() {
   const now = Date.now();
-  return STORE.sessions.map(entry => {
+  const live = STORE.sessions.map(entry => {
     const s = entry.session || {};
     const hostName = entry.host_name;
     const host = STORE.hosts.find(x => (x.config && x.config.name) === hostName);
@@ -151,9 +151,50 @@ function adaptSessions() {
       createdMs,
       activityMs,
       lastAccessedMs,
+      status: 'live',
+      workingDir: '',
       _raw: entry,
     };
   });
+
+  // Append offloaded / resumable sessions (sessionreg entries that the host
+  // poller no longer sees in tmux) into the same flat list so the table can
+  // render and sort them alongside live sessions. Status field distinguishes
+  // them in the UI; sort comparators put status:'offloaded' last.
+  const offloaded = [];
+  for (const h of (STORE.hosts || [])) {
+    const hostName = h.config && h.config.name;
+    if (!hostName || !h.online) continue;
+    const hostAddress = h.config.address || hostName;
+    for (const m of (h.missing_sessions || [])) {
+      const icon = iconFor(hostName, m.name);
+      const createdMs = m.created_at ? new Date(m.created_at).getTime() : 0;
+      const activityMs = m.last_seen_at ? new Date(m.last_seen_at).getTime() : createdMs;
+      const lastAccessedMs = icon.last_accessed ? new Date(icon.last_accessed).getTime() : 0;
+      offloaded.push({
+        id: m.name,
+        host: hostAddress,
+        hostName,
+        uptime: '—',
+        activity: 'offloaded',
+        lastInput: activityMs ? ('off ' + timeAgo(new Date(activityMs))) : 'offloaded',
+        idle: 0,
+        clients: [],
+        pid: null,
+        win: 0,
+        iconKind: icon.icon || 'terminal',
+        iconColor: icon.color || 'indigo',
+        starred: !!icon.starred,
+        createdMs,
+        activityMs,
+        lastAccessedMs,
+        status: 'offloaded',
+        workingDir: m.working_dir || '',
+        _raw: m,
+      });
+    }
+  }
+  return live.concat(offloaded);
 }
 
 function adaptKeypairs() {

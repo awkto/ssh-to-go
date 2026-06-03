@@ -4,7 +4,8 @@ const Dashboard = ({ store, setView, openSession, openNewSession }) => {
   const HOSTS = store.hosts;
   const SESSIONS = store.sessions;
   const KEYPAIRS = store.keypairs;
-  const MISSING = store.missingSessions || [];
+  // Offloaded sessions are merged into store.sessions with status:'offloaded'
+  // and rendered at the bottom of the Recent sessions table.
   const activeCount = SESSIONS.filter(s => s.activity === 'active').length;
   const attached = SESSIONS.filter(s => s.clients.length > 0).length;
   const totalHostLoad = HOSTS.length
@@ -58,8 +59,6 @@ const Dashboard = ({ store, setView, openSession, openNewSession }) => {
         />
       </div>
 
-      {MISSING.length > 0 && <MissingSessionsPanel missing={MISSING} />}
-
       <div className="grid-2">
         {/* Recent sessions */}
         <div className="panel">
@@ -94,6 +93,10 @@ const Dashboard = ({ store, setView, openSession, openNewSession }) => {
                   // = max(tmux session_activity, our own click-to-open timestamp),
                   // so opening a session via this UI and bash typing on the remote
                   // both bubble the session to the top.
+                  // Offloaded sessions always sink to the bottom of the table.
+                  if ((a.status === 'offloaded') !== (b.status === 'offloaded')) {
+                    return a.status === 'offloaded' ? 1 : -1;
+                  }
                   if (a.starred !== b.starred) return a.starred ? -1 : 1;
                   const aRecent = Math.max(a.activityMs || 0, a.lastAccessedMs || 0);
                   const bRecent = Math.max(b.activityMs || 0, b.lastAccessedMs || 0);
@@ -271,30 +274,53 @@ const SessionRow = ({ session: s, onOpen }) => {
     if (!next || next === s.id) return;
     try { await renameSession(s.hostName, s.id, next); } catch(err) { alert('rename failed: ' + err.message); }
   };
+  const onRecreate = async (e) => {
+    e.stopPropagation();
+    try { await recreateSession(s.hostName, s.id); } catch(err) { alert('recreate failed: ' + err.message); }
+  };
+  const onForget = async (e) => {
+    e.stopPropagation();
+    if (!confirm(`Forget session "${s.id}"? ssh-to-go drops the saved working directory; it can't be resumed afterwards.`)) return;
+    try { await forgetSession(s.hostName, s.id); } catch(err) { alert('forget failed: ' + err.message); }
+  };
+  const offloaded = s.status === 'offloaded';
   return (
-    <tr>
+    <tr style={offloaded ? {opacity: 0.65} : null}>
       <td>
         <div className="cell-session">
           <button className="sess-icon-btn" onClick={onPickIcon} title="Change icon">
             <SessIcon kind={s.iconKind} color={s.iconColor} />
           </button>
-          <span className="mono name" onClick={onOpen} style={{cursor:'pointer'}}>{s.id}</span>
-          <button className="rename-btn" onClick={onRename} title="Rename"><IconEdit size={12}/></button>
+          <span className="mono name" onClick={offloaded ? onRecreate : onOpen} style={{cursor:'pointer'}}>{s.id}</span>
+          {!offloaded && <button className="rename-btn" onClick={onRename} title="Rename"><IconEdit size={12}/></button>}
+          {offloaded && <Pill variant="muted">offloaded</Pill>}
         </div>
+        {offloaded && s.workingDir && (
+          <div className="muted mono" style={{fontSize:11, marginTop:2, paddingLeft:28}}>resume in {s.workingDir}</div>
+        )}
       </td>
       <td className="muted mono hide-mobile" style={{fontSize:12.5}}>{s.host}</td>
-      <td className="hide-mobile"><ActivityCell session={s} /></td>
-      <td className="hide-mobile"><Presence clients={s.clients} /></td>
+      <td className="hide-mobile">{offloaded ? <span className="muted" style={{fontSize:12}}>—</span> : <ActivityCell session={s} />}</td>
+      <td className="hide-mobile">{offloaded ? <span className="muted" style={{fontSize:12}}>—</span> : <Presence clients={s.clients} />}</td>
       <td className="muted num hide-mobile">{s.uptime}</td>
       <td>
         <div className="actions-cell">
-          <button className={`action-btn star ${starred ? 'starred' : ''}`} onClick={toggleStar}>
-            <IconStar size={13} fill={starred ? 'currentColor' : 'none'} />
-          </button>
-          <button className="action-btn primary" onClick={onOpen}>Open</button>
-          <button className="action-btn" onClick={onHandoff} title="Copy SSH handoff command">Handoff</button>
-          <button className="action-btn" onClick={onOffload} title="Stop tmux but keep tracked so you can resume from the same directory">Offload</button>
-          <button className="action-btn danger" onClick={onKill}>End</button>
+          {offloaded ? (
+            <React.Fragment>
+              <button className="action-btn primary" onClick={onRecreate} title="Bring the tmux session back at its saved working directory">Recreate</button>
+              <button className="action-btn" onClick={onForget} title="Forget the saved working directory">Forget</button>
+            </React.Fragment>
+          ) : (
+            <React.Fragment>
+              <button className={`action-btn star ${starred ? 'starred' : ''}`} onClick={toggleStar}>
+                <IconStar size={13} fill={starred ? 'currentColor' : 'none'} />
+              </button>
+              <button className="action-btn primary" onClick={onOpen}>Open</button>
+              <button className="action-btn" onClick={onHandoff} title="Copy SSH handoff command">Handoff</button>
+              <button className="action-btn" onClick={onOffload} title="Stop tmux but keep tracked so you can resume from the same directory">Offload</button>
+              <button className="action-btn danger" onClick={onKill}>End</button>
+            </React.Fragment>
+          )}
         </div>
       </td>
     </tr>

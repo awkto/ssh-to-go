@@ -29,6 +29,10 @@ const Sessions = ({ store, openSession, openNewSession, initialFilter }) => {
     return true;
   }).sort((a, b) => {
     // Starred always pinned on top regardless of secondary sort.
+    // Offloaded sessions always sink to the bottom of the table.
+    if ((a.status === 'offloaded') !== (b.status === 'offloaded')) {
+      return a.status === 'offloaded' ? 1 : -1;
+    }
     if (a.starred !== b.starred) return a.starred ? -1 : 1;
     return cmp(a, b);
   });
@@ -127,25 +131,45 @@ const FullSessionRow = ({ session: s, onOpen }) => {
     if (!next || next === s.id) return;
     try { await renameSession(s.hostName, s.id, next); } catch(err) { alert('rename failed: ' + err.message); }
   };
+  const onRecreate = async (e) => {
+    e.stopPropagation();
+    try { await recreateSession(s.hostName, s.id); } catch(err) { alert('recreate failed: ' + err.message); }
+  };
+  const onForget = async (e) => {
+    e.stopPropagation();
+    if (!confirm(`Forget session "${s.id}"? ssh-to-go drops the saved working directory; it can't be resumed afterwards.`)) return;
+    try { await forgetSession(s.hostName, s.id); } catch(err) { alert('forget failed: ' + err.message); }
+  };
+  const offloaded = s.status === 'offloaded';
   return (
-    <tr>
+    <tr style={offloaded ? {opacity: 0.65} : null}>
       <td>
         <div className="cell-session">
           <button className="sess-icon-btn" onClick={onPickIcon} title="Change icon">
             <SessIcon kind={s.iconKind} color={s.iconColor} />
           </button>
-          <span className="mono name" onClick={onOpen} style={{cursor:'pointer'}}>{s.id}</span>
-          <button className="rename-btn" onClick={onRename} title="Rename"><IconEdit size={12}/></button>
+          <span className="mono name" onClick={offloaded ? onRecreate : onOpen} style={{cursor:'pointer'}}>{s.id}</span>
+          {!offloaded && <button className="rename-btn" onClick={onRename} title="Rename"><IconEdit size={12}/></button>}
+          {offloaded && <Pill variant="muted">offloaded</Pill>}
         </div>
+        {offloaded && s.workingDir && (
+          <div className="muted mono" style={{fontSize:11, marginTop:2, paddingLeft:28}}>resume in {s.workingDir}</div>
+        )}
       </td>
       <td className="muted mono hide-mobile" style={{fontSize:12.5}}>{s.host}</td>
-      <td className="hide-mobile"><ActivityCell session={s} /></td>
-      <td className="hide-mobile"><Presence clients={s.clients} /></td>
-      <td className="mono num muted hide-mobile" style={{fontSize:12}}>{s.win}</td>
-      <td className="mono num muted hide-mobile" style={{fontSize:12}}>{s.pid}</td>
+      <td className="hide-mobile">{offloaded ? <span className="muted" style={{fontSize:12}}>—</span> : <ActivityCell session={s} />}</td>
+      <td className="hide-mobile">{offloaded ? <span className="muted" style={{fontSize:12}}>—</span> : <Presence clients={s.clients} />}</td>
+      <td className="mono num muted hide-mobile" style={{fontSize:12}}>{offloaded ? '—' : s.win}</td>
+      <td className="mono num muted hide-mobile" style={{fontSize:12}}>{offloaded ? '—' : s.pid}</td>
       <td className="muted num hide-mobile">{s.uptime}</td>
       <td>
         <div className="actions-cell">
+          {offloaded ? (
+            <React.Fragment>
+              <button className="action-btn primary" onClick={onRecreate} title="Bring the tmux session back at its saved working directory">Recreate</button>
+              <button className="action-btn" onClick={onForget} title="Forget the saved working directory">Forget</button>
+            </React.Fragment>
+          ) : (<React.Fragment>
           <button className={`action-btn star ${starred ? 'starred' : ''}`} onClick={toggleStar}>
             <IconStar size={13} fill={starred ? 'currentColor' : 'none'} />
           </button>
@@ -153,6 +177,7 @@ const FullSessionRow = ({ session: s, onOpen }) => {
           <button className="action-btn" onClick={onHandoff} title="Copy SSH handoff command">Handoff</button>
           <button className="action-btn" onClick={onOffload} title="Stop tmux but keep tracked so you can resume from the same directory">Offload</button>
           <button className="action-btn danger" onClick={onKill}>End</button>
+          </React.Fragment>)}
         </div>
       </td>
     </tr>
