@@ -242,6 +242,9 @@ const MissingSessionsPanel = ({ missing }) => {
 const SessionRow = ({ session: s, onOpen }) => {
   const [starred, setStarred] = React.useState(s.starred);
   const [recreating, setRecreating] = React.useState(false);
+  // null | 'offloading' | 'ending' — shared so both destructive actions
+  // disable each other while one is in flight.
+  const [busy, setBusy] = React.useState(null);
   const toggleStar = (e) => {
     e.stopPropagation();
     const next = !starred;
@@ -254,13 +257,21 @@ const SessionRow = ({ session: s, onOpen }) => {
   };
   const onKill = async (e) => {
     e.stopPropagation();
+    if (busy) return;
     if (!confirm(`End session "${s.id}"? This forgets it entirely.`)) return;
-    try { await killSession(s.hostName, s.id); } catch(err) { alert('end failed: ' + err.message); }
+    setBusy('ending');
+    try { await killSession(s.hostName, s.id); }
+    catch(err) { alert('end failed: ' + err.message); }
+    finally { setBusy(null); }
   };
   const onOffload = async (e) => {
     e.stopPropagation();
-    if (!confirm(`Offload session "${s.id}"? The tmux session is killed but ssh-to-go keeps the working directory so you can resume it from the Resumable sessions panel.`)) return;
-    try { await offloadSession(s.hostName, s.id); } catch(err) { alert('offload failed: ' + err.message); }
+    if (busy) return;
+    if (!confirm(`Offload session "${s.id}"? The tmux session is killed but ssh-to-go keeps the working directory so you can resume it from the table below.`)) return;
+    setBusy('offloading');
+    try { await offloadSession(s.hostName, s.id); }
+    catch(err) { alert('offload failed: ' + err.message); }
+    finally { setBusy(null); }
   };
   const onPickIcon = (e) => {
     e.stopPropagation();
@@ -326,13 +337,18 @@ const SessionRow = ({ session: s, onOpen }) => {
             </React.Fragment>
           ) : (
             <React.Fragment>
-              <button className={`action-btn star ${starred ? 'starred' : ''}`} onClick={toggleStar}>
+              <button className={`action-btn star ${starred ? 'starred' : ''}`} onClick={toggleStar} disabled={!!busy}>
                 <IconStar size={13} fill={starred ? 'currentColor' : 'none'} />
               </button>
-              <button className="action-btn primary" onClick={onOpen}>Open</button>
-              <button className="action-btn" onClick={onHandoff} title="Copy SSH handoff command">Handoff</button>
-              <button className="action-btn" onClick={onOffload} title="Stop tmux but keep tracked so you can resume from the same directory">Offload</button>
-              <button className="action-btn danger" onClick={onKill}>End</button>
+              <button className="action-btn primary" onClick={onOpen} disabled={!!busy}>Open</button>
+              <button className="action-btn" onClick={onHandoff} disabled={!!busy} title="Copy SSH handoff command">Handoff</button>
+              <button className="action-btn" onClick={onOffload} disabled={!!busy}
+                      title="Stop tmux but keep tracked so you can resume from the same directory">
+                {busy === 'offloading' ? 'Offloading…' : 'Offload'}
+              </button>
+              <button className="action-btn danger" onClick={onKill} disabled={!!busy}>
+                {busy === 'ending' ? 'Ending…' : 'End'}
+              </button>
             </React.Fragment>
           )}
         </div>

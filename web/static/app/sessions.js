@@ -143,6 +143,8 @@ const FullSessionRow = ({
 }) => {
   const [starred, setStarred] = React.useState(s.starred);
   const [recreating, setRecreating] = React.useState(false);
+  // null | 'offloading' | 'ending'
+  const [busy, setBusy] = React.useState(null);
   const toggleStar = e => {
     e.stopPropagation();
     const next = !starred;
@@ -162,20 +164,28 @@ const FullSessionRow = ({
   };
   const onKill = async e => {
     e.stopPropagation();
+    if (busy) return;
     if (!confirm(`End session "${s.id}"? This forgets it entirely.`)) return;
+    setBusy('ending');
     try {
       await killSession(s.hostName, s.id);
     } catch (err) {
       alert('end failed: ' + err.message);
+    } finally {
+      setBusy(null);
     }
   };
   const onOffload = async e => {
     e.stopPropagation();
-    if (!confirm(`Offload session "${s.id}"? The tmux session is killed but ssh-to-go keeps the working directory so you can resume it from the Resumable sessions panel.`)) return;
+    if (busy) return;
+    if (!confirm(`Offload session "${s.id}"? The tmux session is killed but ssh-to-go keeps the working directory so you can resume it from the table below.`)) return;
+    setBusy('offloading');
     try {
       await offloadSession(s.hostName, s.id);
     } catch (err) {
       alert('offload failed: ' + err.message);
+    } finally {
+      setBusy(null);
     }
   };
   const onPickIcon = e => {
@@ -248,12 +258,14 @@ const FullSessionRow = ({
             React.createElement("button", { key: "fgt", className: "action-btn", onClick: onForget, disabled: recreating, title: "Forget the saved working directory" }, "Forget"),
           ]
         : [
-            React.createElement("button", { key: "star", className: `action-btn star ${starred ? 'starred' : ''}`, onClick: toggleStar },
+            React.createElement("button", { key: "star", className: `action-btn star ${starred ? 'starred' : ''}`, onClick: toggleStar, disabled: !!busy },
               React.createElement(IconStar, { size: 13, fill: starred ? 'currentColor' : 'none' })),
-            React.createElement("button", { key: "open", className: "action-btn primary", onClick: onOpen }, "Open"),
-            React.createElement("button", { key: "h", className: "action-btn", onClick: onHandoff, title: "Copy SSH handoff command" }, "Handoff"),
-            React.createElement("button", { key: "off", className: "action-btn", onClick: onOffload, title: "Stop tmux but keep tracked so you can resume from the same directory" }, "Offload"),
-            React.createElement("button", { key: "end", className: "action-btn danger", onClick: onKill }, "End"),
+            React.createElement("button", { key: "open", className: "action-btn primary", onClick: onOpen, disabled: !!busy }, "Open"),
+            React.createElement("button", { key: "h", className: "action-btn", onClick: onHandoff, disabled: !!busy, title: "Copy SSH handoff command" }, "Handoff"),
+            React.createElement("button", { key: "off", className: "action-btn", onClick: onOffload, disabled: !!busy, title: "Stop tmux but keep tracked so you can resume from the same directory" },
+              busy === 'offloading' ? "Offloading…" : "Offload"),
+            React.createElement("button", { key: "end", className: "action-btn danger", onClick: onKill, disabled: !!busy },
+              busy === 'ending' ? "Ending…" : "End"),
           ])));
 };
 Object.assign(window, {
