@@ -142,6 +142,7 @@ const FullSessionRow = ({
   onOpen
 }) => {
   const [starred, setStarred] = React.useState(s.starred);
+  const [recreating, setRecreating] = React.useState(false);
   const toggleStar = e => {
     e.stopPropagation();
     const next = !starred;
@@ -199,7 +200,16 @@ const FullSessionRow = ({
   };
   const onRecreate = async e => {
     e.stopPropagation();
-    try { await recreateSession(s.hostName, s.id); } catch (err) { alert('recreate failed: ' + err.message); }
+    if (recreating) return;
+    setRecreating(true);
+    try {
+      await recreateSession(s.hostName, s.id);
+      openTerminal(s.hostName, s.id);
+    } catch (err) {
+      alert('recreate failed: ' + err.message);
+    } finally {
+      setRecreating(false);
+    }
   };
   const onForget = async e => {
     e.stopPropagation();
@@ -232,8 +242,10 @@ const FullSessionRow = ({
     React.createElement("td", null, React.createElement("div", { className: "actions-cell" },
       offloaded
         ? [
-            React.createElement("button", { key: "rec", className: "action-btn primary", onClick: onRecreate, title: "Bring the tmux session back at its saved working directory" }, "Recreate"),
-            React.createElement("button", { key: "fgt", className: "action-btn", onClick: onForget, title: "Forget the saved working directory" }, "Forget"),
+            React.createElement("button", { key: "rec", className: "action-btn primary", onClick: onRecreate, disabled: recreating,
+                title: "Bring the tmux session back at its saved working directory and open it in a new tab" },
+              recreating ? "Recreating…" : "Recreate"),
+            React.createElement("button", { key: "fgt", className: "action-btn", onClick: onForget, disabled: recreating, title: "Forget the saved working directory" }, "Forget"),
           ]
         : [
             React.createElement("button", { key: "star", className: `action-btn star ${starred ? 'starred' : ''}`, onClick: toggleStar },

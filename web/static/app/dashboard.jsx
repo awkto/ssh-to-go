@@ -241,6 +241,7 @@ const MissingSessionsPanel = ({ missing }) => {
 
 const SessionRow = ({ session: s, onOpen }) => {
   const [starred, setStarred] = React.useState(s.starred);
+  const [recreating, setRecreating] = React.useState(false);
   const toggleStar = (e) => {
     e.stopPropagation();
     const next = !starred;
@@ -276,7 +277,17 @@ const SessionRow = ({ session: s, onOpen }) => {
   };
   const onRecreate = async (e) => {
     e.stopPropagation();
-    try { await recreateSession(s.hostName, s.id); } catch(err) { alert('recreate failed: ' + err.message); }
+    if (recreating) return;
+    setRecreating(true);
+    try {
+      await recreateSession(s.hostName, s.id);
+      // Jump straight into the freshly-spawned tmux session in a new tab.
+      openTerminal(s.hostName, s.id);
+    } catch(err) {
+      alert('recreate failed: ' + err.message);
+    } finally {
+      setRecreating(false);
+    }
   };
   const onForget = async (e) => {
     e.stopPropagation();
@@ -307,8 +318,11 @@ const SessionRow = ({ session: s, onOpen }) => {
         <div className="actions-cell">
           {offloaded ? (
             <React.Fragment>
-              <button className="action-btn primary" onClick={onRecreate} title="Bring the tmux session back at its saved working directory">Recreate</button>
-              <button className="action-btn" onClick={onForget} title="Forget the saved working directory">Forget</button>
+              <button className="action-btn primary" onClick={onRecreate} disabled={recreating}
+                      title="Bring the tmux session back at its saved working directory and open it in a new tab">
+                {recreating ? 'Recreating…' : 'Recreate'}
+              </button>
+              <button className="action-btn" onClick={onForget} disabled={recreating} title="Forget the saved working directory">Forget</button>
             </React.Fragment>
           ) : (
             <React.Fragment>
