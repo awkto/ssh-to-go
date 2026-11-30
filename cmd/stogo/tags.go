@@ -69,6 +69,20 @@ const tagUsage = `usage: stogo tag <session> [tag ...]     add tags (prefix one 
        stogo untag <session> <tag> ...   remove tags
        stogo tag <session>               show a session's tags`
 
+// isNoTagAPI spots a server from before the /api/tags endpoints; callers
+// fall back to the whole-record /api/session-icons write.
+func isNoTagAPI(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "404 page not found")
+}
+
+type sessionTagsResp struct {
+	Tags []string `json:"tags"`
+}
+
+func sessionTagsPath(host, session string) string {
+	return "/api/hosts/" + url.PathEscape(host) + "/sessions/" + url.PathEscape(session) + "/tags"
+}
+
 func cmdTag(args []string, remove bool) error {
 	if len(args) < 1 || (remove && len(args) < 2) {
 		return fmt.Errorf("%s", tagUsage)
@@ -82,6 +96,55 @@ func cmdTag(args []string, remove bool) error {
 	if err != nil {
 		return err
 	}
+
+	var add, drop []string
+	for _, a := range args[1:] {
+		rm := remove
+		if strings.HasPrefix(a, "-") {
+			rm, a = true, a[1:]
+		} else {
+			a = strings.TrimPrefix(a, "+")
+		}
+		t := normalizeTag(a)
+		if t == "" {
+			continue
+		}
+		if rm {
+			drop = append(drop, t)
+		} else {
+			add = append(add, t)
+		}
+	}
+
+	path := sessionTagsPath(host, session)
+	var resp sessionTagsResp
+	if len(add) == 0 && len(drop) == 0 {
+		err = c.do("GET", path, nil, &resp)
+	} else {
+		if len(add) > 0 {
+			err = c.do("POST", path, map[string]any{"tags": add}, &resp)
+		}
+		for _, t := range drop {
+			if err != nil {
+				break
+			}
+			err = c.do("DELETE", path+"/"+url.PathEscape(t), nil, &resp)
+		}
+	}
+	if isNoTagAPI(err) {
+		return legacyTag(c, host, session, add, drop)
+	}
+	if err != nil {
+		return err
+	}
+	colors, _ := c.tagColors()
+	printTagLine(host, session, resp.Tags, colors)
+	return nil
+}
+
+// legacyTag edits tags through the whole-record session-icons write, for
+// servers older than the tag endpoints.
+func legacyTag(c *apiClient, host, session string, add, drop []string) error {
 	all, err := c.sessionPrefsAll()
 	if err != nil {
 		return err
@@ -90,33 +153,20 @@ func cmdTag(args []string, remove bool) error {
 	if prefs == nil {
 		prefs = sessionPrefs{}
 	}
-	colors, _ := c.tagColors()
-
-	if len(args) == 1 {
+	if len(add) == 0 && len(drop) == 0 {
+		colors, _ := c.tagColors()
 		printTagLine(host, session, prefs.tags(), colors)
 		return nil
 	}
-
 	set := map[string]bool{}
 	for _, t := range prefs.tags() {
 		set[t] = true
 	}
-	for _, a := range args[1:] {
-		drop := remove
-		if strings.HasPrefix(a, "-") {
-			drop, a = true, a[1:]
-		} else {
-			a = strings.TrimPrefix(a, "+")
-		}
-		t := normalizeTag(a)
-		if t == "" {
-			continue
-		}
-		if drop {
-			delete(set, t)
-		} else {
-			set[t] = true
-		}
+	for _, t := range add {
+		set[t] = true
+	}
+	for _, t := range drop {
+		delete(set, t)
 	}
 	tags := make([]string, 0, len(set))
 	for t := range set {
@@ -130,7 +180,7 @@ func cmdTag(args []string, remove bool) error {
 		return err
 	}
 	// New tags get their colour server-side on save; fetch it for display.
-	colors, _ = c.tagColors()
+	colors, _ := c.tagColors()
 	printTagLine(host, session, tags, colors)
 	return nil
 }
@@ -143,19 +193,139 @@ func printTagLine(host, session string, tags []string, colors map[string]int) {
 	fmt.Printf("%s/%s: %s\n", host, session, renderTags(tags, colors))
 }
 
-// cmdTags lists every tag in use with how many sessions carry it.
-func cmdTags(args []string) error {
-	if len(args) > 0 {
-		return fmt.Errorf("usage: stogo tags")
+const tagsUsage = `usage: stogo tags                         list every tag and how many sessions carry it
+       stogo tags new <tag> [colour]      create a tag ahead of use (random colour if none)
+       stogo tags rename <tag> <new>      rename a tag on every session (merges into an existing one)
+       stogo tags color <tag> <colour>    set a tag's colour
+       stogo tags rm <tag>                remove a tag from every session
+
+colour: red orange amber yellow lime green teal cyan blue indigo violet pink, or a hue 0-359`
+
+// tagColourNames are the web UI's swatches (keystore.TagHues).
+var tagColourNames = map[string]int{
+	"red": 25, "orange": 55, "amber": 75, "yellow": 95, "lime": 125, "green": 150,
+	"teal": 180, "cyan": 210, "blue": 245, "indigo": 275, "violet": 305, "purple": 305, "pink": 345,
+}
+
+func parseHue(s string) (int, error) {
+	if h, ok := tagColourNames[strings.ToLower(s)]; ok {
+		return h, nil
 	}
+	var h int
+	if _, err := fmt.Sscanf(s, "%d", &h); err != nil || h < 0 || h > 359 || fmt.Sprint(h) != s {
+		return 0, fmt.Errorf("unknown colour %q (a name like green, or a hue 0-359)", s)
+	}
+	return h, nil
+}
+
+type tagInfo struct {
+	Name     string `json:"name"`
+	Hue      int    `json:"hue"`
+	Sessions int    `json:"sessions"`
+}
+
+func cmdTags(args []string) error {
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
 	c := newClient(cfg)
-	all, err := c.sessionPrefsAll()
+	if len(args) == 0 {
+		return listTags(c)
+	}
+	tagPath := func(t string) string { return "/api/tags/" + url.PathEscape(normalizeTag(t)) }
+	var info tagInfo
+	switch args[0] {
+	case "new", "create", "add":
+		if len(args) < 2 || len(args) > 3 {
+			return fmt.Errorf("%s", tagsUsage)
+		}
+		body := map[string]any{"name": args[1]}
+		if len(args) == 3 {
+			h, err := parseHue(args[2])
+			if err != nil {
+				return err
+			}
+			body["hue"] = h
+		}
+		err = c.do("POST", "/api/tags", body, &info)
+	case "rename", "mv":
+		if len(args) != 3 {
+			return fmt.Errorf("%s", tagsUsage)
+		}
+		err = c.do("PATCH", tagPath(args[1]), map[string]any{"name": args[2]}, &info)
+	case "color", "colour":
+		if len(args) != 3 {
+			return fmt.Errorf("%s", tagsUsage)
+		}
+		h, herr := parseHue(args[2])
+		if herr != nil {
+			return herr
+		}
+		err = c.do("PATCH", tagPath(args[1]), map[string]any{"hue": h}, &info)
+	case "rm", "delete", "remove":
+		if len(args) != 2 {
+			return fmt.Errorf("%s", tagsUsage)
+		}
+		var out struct {
+			Sessions int `json:"sessions"`
+		}
+		if err := c.do("DELETE", tagPath(args[1]), nil, &out); err != nil {
+			return tagsErr(err)
+		}
+		fmt.Printf("deleted %s (removed from %d session%s)\n", normalizeTag(args[1]), out.Sessions, plural(out.Sessions))
+		return nil
+	case "help", "-h", "--help":
+		fmt.Println(tagsUsage)
+		return nil
+	default:
+		return fmt.Errorf("%s", tagsUsage)
+	}
+	if err != nil {
+		return tagsErr(err)
+	}
+	fmt.Printf("%s  %d\n", renderTags([]string{info.Name}, map[string]int{info.Name: info.Hue}), info.Sessions)
+	return nil
+}
+
+func tagsErr(err error) error {
+	if isNoTagAPI(err) {
+		return fmt.Errorf("this server is too old for tag management; upgrade ssh-to-go")
+	}
+	return err
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+func listTags(c *apiClient) error {
+	var list []tagInfo
+	err := c.do("GET", "/api/tags", nil, &list)
+	if isNoTagAPI(err) {
+		list, err = legacyTagList(c)
+	}
 	if err != nil {
 		return err
+	}
+	if len(list) == 0 {
+		fmt.Println("No tags yet — add one with: stogo tag <session> <tag>")
+		return nil
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	for _, t := range list {
+		fmt.Printf("%s  %d\n", renderTags([]string{t.Name}, map[string]int{t.Name: t.Hue}), t.Sessions)
+	}
+	return nil
+}
+
+func legacyTagList(c *apiClient) ([]tagInfo, error) {
+	all, err := c.sessionPrefsAll()
+	if err != nil {
+		return nil, err
 	}
 	colors, _ := c.tagColors()
 	counts := map[string]int{}
@@ -164,39 +334,30 @@ func cmdTags(args []string) error {
 			counts[t]++
 		}
 	}
-	if len(counts) == 0 {
-		fmt.Println("No tags yet — add one with: stogo tag <session> <tag>")
-		return nil
+	var out []tagInfo
+	for t, n := range counts {
+		out = append(out, tagInfo{Name: t, Hue: tagHue(t, colors), Sessions: n})
 	}
-	names := make([]string, 0, len(counts))
-	for t := range counts {
-		names = append(names, t)
-	}
-	sort.Strings(names)
-	for _, t := range names {
-		fmt.Printf("%s  %d\n", renderTags([]string{t}, colors), counts[t])
-	}
-	return nil
+	return out, nil
 }
 
-// cmdCompleteTags feeds bash completion with every tag in use.
+// cmdCompleteTags feeds bash completion with every known tag.
 func cmdCompleteTags() error {
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	all, err := newClient(cfg).sessionPrefsAll()
+	c := newClient(cfg)
+	var list []tagInfo
+	err = c.do("GET", "/api/tags", nil, &list)
+	if isNoTagAPI(err) {
+		list, err = legacyTagList(c)
+	}
 	if err != nil {
 		return err
 	}
-	seen := map[string]bool{}
-	for _, p := range all {
-		for _, t := range p.tags() {
-			if !seen[t] {
-				seen[t] = true
-				fmt.Println(t)
-			}
-		}
+	for _, t := range list {
+		fmt.Println(t.Name)
 	}
 	return nil
 }
@@ -260,4 +421,15 @@ func tagRGB(tag string, colors map[string]int) (int, int, int) {
 		out[i] = int(math.Round(v * 255))
 	}
 	return out[0], out[1], out[2]
+}
+
+// splitTagList turns "work, Side Project" into normalised tags.
+func splitTagList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if t := normalizeTag(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }

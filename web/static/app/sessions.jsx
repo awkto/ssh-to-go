@@ -489,7 +489,9 @@ const FullSessionRow = ({ session: s, onOpen, allTags, onTagClick }) => {
           <button className="sess-icon-btn" onClick={onPickIcon} title="Change icon">
             <SessIcon kind={s.iconKind} color={s.iconColor} />
           </button>
-          <span className="mono name" onClick={offloaded ? onRecreate : onOpen} style={{cursor:'pointer'}}>{s.id}</span>
+          {offloaded
+            ? <span className="mono name" onClick={onRecreate} style={{cursor:'pointer'}}>{s.id}</span>
+            : <a className="mono name" href={terminalURL(s.hostName, s.id)} target="_blank" rel="noopener">{s.id}</a>}
           {!offloaded && <button className="rename-btn" onClick={onRename} data-tip="Rename this session" aria-label="Rename session"><IconEdit size={12}/></button>}
           {offloaded && <Pill variant="muted">{s.autoOffloaded ? 'slept' : 'offloaded'}</Pill>}
           {s.tags.map(t => <TagChip key={t} tag={t} title={`Show only "${t}" sessions`}

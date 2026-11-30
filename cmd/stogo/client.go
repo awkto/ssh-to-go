@@ -152,10 +152,11 @@ type recentCommand struct {
 // Command may contain $name/$date — the server expands them after
 // sanitizing the name, so the CLI never has to.
 type createSessionReq struct {
-	Name      string `json:"name"`
-	Cwd       string `json:"cwd,omitempty"`
-	CreateDir bool   `json:"create_dir,omitempty"`
-	Command   string `json:"command,omitempty"`
+	Name      string   `json:"name"`
+	Cwd       string   `json:"cwd,omitempty"`
+	CreateDir bool     `json:"create_dir,omitempty"`
+	Command   string   `json:"command,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
 }
 
 func (c *apiClient) sessions() ([]hostSession, error) {

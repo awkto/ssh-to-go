@@ -66,6 +66,7 @@ var tools = []Tool{
 			Properties: map[string]PropertySchema{
 				"host":          {Type: "string", Description: "Host name to create the session on"},
 				"name":          {Type: "string", Description: "Name for the new tmux session"},
+				"tags":          {Type: "string", Description: "Optional tags for the new session, comma-separated"},
 				"cwd":           {Type: "string", Description: "Optional working directory for the session. $name and $date are substituted (see the tool description)."},
 				"width":         {Type: "number", Description: "Pane width in columns. Default 200. Requires height."},
 				"height":        {Type: "number", Description: "Pane height in rows. Default 50. Requires width."},
@@ -237,6 +238,85 @@ var tools = []Tool{
 				"force": {Type: "boolean", Description: "Escalate to SIGKILL if the process ignores SIGTERM."},
 			},
 			Required: []string{"id"},
+		},
+	},
+	{
+		Name:        "list_tags",
+		Description: "List every session tag with its colour hue (0-359) and how many sessions carry it. Session tags are the labels shown and filtered on in the web dashboard.",
+		InputSchema: InputSchema{Type: "object", Properties: map[string]PropertySchema{}},
+	},
+	{
+		Name:        "get_session_tags",
+		Description: "Show the tags on one session.",
+		InputSchema: InputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"host":    {Type: "string", Description: "Host name"},
+				"session": {Type: "string", Description: "Session name"},
+			},
+			Required: []string{"host", "session"},
+		},
+	},
+	{
+		Name:        "tag_session",
+		Description: "Add tags to a session (live or offloaded). Tags are lowercased, spaces become dashes; a new tag gets a colour automatically. Other tags on the session are kept.",
+		InputSchema: InputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"host":    {Type: "string", Description: "Host name"},
+				"session": {Type: "string", Description: "Session name"},
+				"tags":    {Type: "string", Description: "Tags to add, comma-separated (e.g. \"work,infra\")"},
+			},
+			Required: []string{"host", "session", "tags"},
+		},
+	},
+	{
+		Name:        "untag_session",
+		Description: "Remove tags from a session. Other tags on the session are kept.",
+		InputSchema: InputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"host":    {Type: "string", Description: "Host name"},
+				"session": {Type: "string", Description: "Session name"},
+				"tags":    {Type: "string", Description: "Tags to remove, comma-separated"},
+			},
+			Required: []string{"host", "session", "tags"},
+		},
+	},
+	{
+		Name:        "create_tag",
+		Description: "Create a tag before any session carries it, optionally with a colour.",
+		InputSchema: InputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"tag": {Type: "string", Description: "Tag name"},
+				"hue": {Type: "number", Description: "Optional OKLCH hue 0-359 (25 red, 75 amber, 150 green, 210 cyan, 245 blue, 305 violet, 345 pink). Random if omitted."},
+			},
+			Required: []string{"tag"},
+		},
+	},
+	{
+		Name:        "update_tag",
+		Description: "Rename a tag on every session that carries it, and/or change its colour. Renaming onto an existing tag merges them.",
+		InputSchema: InputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"tag":      {Type: "string", Description: "Current tag name"},
+				"new_name": {Type: "string", Description: "New name (optional)"},
+				"hue":      {Type: "number", Description: "New OKLCH hue 0-359 (optional)"},
+			},
+			Required: []string{"tag"},
+		},
+	},
+	{
+		Name:        "delete_tag",
+		Description: "Remove a tag from every session and forget its colour.",
+		InputSchema: InputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"tag": {Type: "string", Description: "Tag name"},
+			},
+			Required: []string{"tag"},
 		},
 	},
 }
@@ -554,7 +634,16 @@ func (s *Server) callTool(name string, args map[string]any) map[string]any {
 		}); err != nil {
 			return toolError("create session failed: " + err.Error())
 		}
+		if tags := splitTags(args["tags"]); len(tags) > 0 && s.SessionIcons != nil {
+			if _, err := s.SessionIcons.EditSessionTags(host, sessionName, tags, nil, false); err != nil {
+				log.Printf("mcp create: tag %s/%s: %v", host, sessionName, err)
+			}
+		}
 		return toolText(fmt.Sprintf("Session '%s' created on %s (%s).", sessionName, host, windowSize))
+
+	case "list_tags", "get_session_tags", "tag_session", "untag_session",
+		"create_tag", "update_tag", "delete_tag":
+		return s.callTagTool(name, args)
 
 	case "send_keys":
 		hostArg, _ := args["host"].(string)

@@ -392,7 +392,18 @@ function normalizeTag(t) {
 
 async function setSessionTags(hostName, sessionName, tags) {
   const clean = [...new Set(tags.map(normalizeTag).filter(Boolean))].sort();
-  await setSessionIconPatch(hostName, sessionName, { tags: clean });
+  // Tags-only write: unlike the whole-record session-icons PUT it can't
+  // clobber an icon/star change, or a tag edit made from stogo/MCP meanwhile.
+  const key = `${hostName}:${sessionName}`;
+  const r = await authFetch(`/api/hosts/${encodeURIComponent(hostName)}/sessions/${encodeURIComponent(sessionName)}/tags`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tags: clean }),
+  });
+  if (!r.ok) throw new Error(await r.text());
+  const saved = (await r.json()).tags || [];
+  STORE.icons[key] = { ...(STORE.icons[key] || {}), tags: saved };
+  notify();
   // The server gives a tag it hasn't seen before a random colour; pick it up.
   if (clean.some(t => !(t in STORE.tagColors))) {
     try {
@@ -430,8 +441,11 @@ async function scanAll() {
   await refresh();
 }
 
+function terminalURL(hostName, sessionName) {
+  return `/terminal/${encodeURIComponent(hostName)}/${encodeURIComponent(sessionName)}`;
+}
 function openTerminal(hostName, sessionName) {
-  window.open(`/terminal/${encodeURIComponent(hostName)}/${encodeURIComponent(sessionName)}`, '_blank');
+  window.open(terminalURL(hostName, sessionName), '_blank');
 }
 
 refresh();
@@ -444,6 +458,6 @@ Object.assign(window, {
   createSession, killSession, offloadSession, recreateSession, forgetSession,
   renameSession, getHandoff, forgetRecentCommand,
   setSessionIconPatch, setSessionTags, setTagColor, tagCounts, normalizeTag,
-  addHost, scanAll, openTerminal,
+  addHost, scanAll, openTerminal, terminalURL,
   timeAgo, formatUptime,
 });

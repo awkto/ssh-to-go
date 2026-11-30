@@ -206,25 +206,37 @@ func (s *SessionIconStore) Set(host, session string, icon SessionIcon) error {
 	defer s.mu.Unlock()
 	key := sessionKey(host, session)
 	icon.Tags = NormalizeTags(icon.Tags)
-	// A tag seen for the first time gets a random colour from the palette.
+	if err := s.colorNewTagsLocked(icon.Tags); err != nil {
+		return err
+	}
+	s.putLocked(key, icon)
+	return s.save()
+}
+
+// colorNewTagsLocked gives each tag seen for the first time a random colour
+// from the palette. Caller holds s.mu.
+func (s *SessionIconStore) colorNewTagsLocked(tags []string) error {
 	fresh := false
-	for _, t := range icon.Tags {
+	for _, t := range tags {
 		if _, ok := s.tagHues[t]; !ok {
 			s.tagHues[t] = TagHues[rand.Intn(len(TagHues))]
 			fresh = true
 		}
 	}
 	if fresh {
-		if err := s.saveTagHues(); err != nil {
-			return err
-		}
+		return s.saveTagHues()
 	}
+	return nil
+}
+
+// putLocked stores an entry, or drops it when nothing in it is set so the
+// file doesn't fill with empty records. Caller holds s.mu.
+func (s *SessionIconStore) putLocked(key string, icon SessionIcon) {
 	if icon.Icon == "" && icon.Color == "" && icon.Theme == "" && icon.LastAccessed == "" && !icon.Starred && !icon.KeepAwake && len(icon.Tags) == 0 {
 		delete(s.icons, key)
 	} else {
 		s.icons[key] = icon
 	}
-	return s.save()
 }
 
 // Delete drops all icon/color/star/theme data for a session. Used when a

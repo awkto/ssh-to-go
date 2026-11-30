@@ -146,6 +146,8 @@ type createSessionReq struct {
 	Throwaway bool `json:"throwaway,omitempty"`
 	// Incognito sessions run normally but never appear in the UI.
 	Incognito bool `json:"incognito,omitempty"`
+	// Tags label the new session (same rules as the tag endpoints).
+	Tags []string `json:"tags,omitempty"`
 }
 
 func (h *Handlers) CreateSession(w http.ResponseWriter, r *http.Request) {
@@ -274,7 +276,9 @@ func (h *Handlers) CreateSession(w http.ResponseWriter, r *http.Request) {
 	// default, or a fixed icon/color). Non-fatal: a session without an
 	// override just renders with the default terminal icon.
 	if h.SessionIcons != nil {
-		if err := h.SessionIcons.Set(hostName, req.Name, h.Settings.NewSessionIcon()); err != nil {
+		icon := h.Settings.NewSessionIcon()
+		icon.Tags = req.Tags
+		if err := h.SessionIcons.Set(hostName, req.Name, icon); err != nil {
 			log.Printf("session icon assign %s/%s: %v", hostName, req.Name, err)
 		}
 	}

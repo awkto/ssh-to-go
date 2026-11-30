@@ -697,12 +697,17 @@ const FullSessionRow = ({
   }, React.createElement(SessIcon, {
     kind: s.iconKind,
     color: s.iconColor
-  })), React.createElement("span", {
+  })), offloaded ? React.createElement("span", {
     className: "mono name",
-    onClick: offloaded ? onRecreate : onOpen,
+    onClick: onRecreate,
     style: {
       cursor: 'pointer'
     }
+  }, s.id) : React.createElement("a", {
+    className: "mono name",
+    href: terminalURL(s.hostName, s.id),
+    target: "_blank",
+    rel: "noopener"
   }, s.id), !offloaded && React.createElement("button", {
     className: "rename-btn",
     onClick: onRename,

@@ -370,9 +370,18 @@ function normalizeTag(t) {
 }
 async function setSessionTags(hostName, sessionName, tags) {
   const clean = [...new Set(tags.map(normalizeTag).filter(Boolean))].sort();
-  await setSessionIconPatch(hostName, sessionName, {
-    tags: clean
+  const key = `${hostName}:${sessionName}`;
+  const r = await authFetch(`/api/hosts/${encodeURIComponent(hostName)}/sessions/${encodeURIComponent(sessionName)}/tags`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      tags: clean
+    })
   });
+  if (!r.ok) throw new Error(await r.text());
+  const saved = (await r.json()).tags || [];
+  STORE.icons[key] = { ...(STORE.icons[key] || {}), tags: saved };
+  notify();
   if (clean.some(t => !(t in STORE.tagColors))) {
     try {
       STORE.tagColors = (await authFetch('/api/tag-colors').then(r => r.json())) || {};
@@ -415,8 +424,11 @@ async function scanAll() {
   if (!r.ok) throw new Error(await r.text());
   await refresh();
 }
+function terminalURL(hostName, sessionName) {
+  return `/terminal/${encodeURIComponent(hostName)}/${encodeURIComponent(sessionName)}`;
+}
 function openTerminal(hostName, sessionName) {
-  window.open(`/terminal/${encodeURIComponent(hostName)}/${encodeURIComponent(sessionName)}`, '_blank');
+  window.open(terminalURL(hostName, sessionName), '_blank');
 }
 refresh();
 setInterval(refresh, 10000);
@@ -444,6 +456,7 @@ Object.assign(window, {
   addHost,
   scanAll,
   openTerminal,
+  terminalURL,
   timeAgo,
   formatUptime
 });

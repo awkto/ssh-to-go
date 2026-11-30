@@ -50,6 +50,15 @@ _stogo() {
                 COMPREPLY=( $(compgen -W "$(_stogo_tags)" -- "$cur") )
             fi
             ;;
+        tags)
+            if [[ $COMP_CWORD -eq 2 ]]; then
+                COMPREPLY=( $(compgen -W "new rename color rm help" -- "$cur") )
+            elif [[ $COMP_CWORD -eq 3 && "${COMP_WORDS[2]}" != "new" ]]; then
+                COMPREPLY=( $(compgen -W "$(_stogo_tags)" -- "$cur") )
+            elif [[ $COMP_CWORD -eq 4 && "${COMP_WORDS[2]}" =~ ^(color|new)$ ]]; then
+                COMPREPLY=( $(compgen -W "red orange amber yellow lime green teal cyan blue indigo violet pink" -- "$cur") )
+            fi
+            ;;
         paste-image)
             if [[ $COMP_CWORD -eq 2 ]]; then
                 COMPREPLY=( $(compgen -W "$(_stogo_sessions active)" -- "$cur") )
@@ -58,7 +67,7 @@ _stogo() {
             fi
             ;;
         new|create)
-            [[ "$cur" == -* ]] && COMPREPLY=( $(compgen -W "-host -dir -cmd -bg -y" -- "$cur") )
+            [[ "$cur" == -* ]] && COMPREPLY=( $(compgen -W "-host -dir -cmd -tag -bg -y" -- "$cur") )
             ;;
         connect|c|resume|offload|kill)
             if [[ $COMP_CWORD -eq 2 ]]; then

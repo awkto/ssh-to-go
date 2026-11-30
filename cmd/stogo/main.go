@@ -30,6 +30,7 @@ Usage:
   stogo tag <session> [tag ...]                    show or add tags ("-tag" in the list removes one)
   stogo untag <session> <tag> ...                  remove tags
   stogo tags                                       list every tag and how many sessions carry it
+  stogo tags new|rename|color|rm <tag> ...         manage tags themselves (see "stogo tags help")
   stogo paste-image <session> [file]               upload the clipboard image (or file) to the
                                                      session's host and put its path on the clipboard
   stogo status                                     server connectivity and summary
@@ -43,7 +44,7 @@ server-assigned numeric ID shown by "stogo list".
 directory and launch command, prefilled with remembered defaults — Enter
 accepts — then attaches. $name and $date in the directory or command
 expand server-side. Flags answer prompts ahead of time: -host H, -dir D,
--cmd C (- for none); -bg creates without attaching, and -y accepts every
+-cmd C (- for none), -tag a,b; -bg creates without attaching, and -y accepts every
 default without prompting. A name that is already tracked as an offloaded
 session is resumed instead (same as "stogo resume").
 

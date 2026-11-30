@@ -27,6 +27,7 @@ func cmdNew(args []string) error {
 	attachFlag := fs.Bool("attach", false, "connect after creating (the default; kept for old scripts)")
 	bgFlag := fs.Bool("bg", false, "create in the background, don't connect")
 	yes := fs.Bool("y", false, "accept all defaults without prompting")
+	tagFlag := fs.String("tag", "", "comma-separated tags for the new session")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -191,6 +192,7 @@ func cmdNew(args []string) error {
 		Cwd:       dir,
 		CreateDir: true,
 		Command:   command,
+		Tags:      splitTagList(*tagFlag),
 	}); err != nil {
 		// The host list checked above can lag a just-offloaded session by
 		// one poll; the server's refusal is authoritative, so resume it.

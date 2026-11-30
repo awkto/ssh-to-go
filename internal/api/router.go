@@ -122,6 +122,14 @@ func NewRouter(rc RouterConfig) http.Handler {
 	mux.HandleFunc("PUT /api/session-icons/{host}/{session}", handlers.SetSessionIcon)
 	mux.HandleFunc("GET /api/tag-colors", handlers.GetTagColors)
 	mux.HandleFunc("PUT /api/tag-colors/{tag}", handlers.SetTagColor)
+	mux.HandleFunc("GET /api/tags", handlers.ListTags)
+	mux.HandleFunc("POST /api/tags", handlers.CreateTag)
+	mux.HandleFunc("PATCH /api/tags/{tag}", handlers.UpdateTag)
+	mux.HandleFunc("DELETE /api/tags/{tag}", handlers.DeleteTag)
+	mux.HandleFunc("GET /api/hosts/{host}/sessions/{session}/tags", handlers.GetSessionTags)
+	mux.HandleFunc("PUT /api/hosts/{host}/sessions/{session}/tags", handlers.SetSessionTags)
+	mux.HandleFunc("POST /api/hosts/{host}/sessions/{session}/tags", handlers.AddSessionTags)
+	mux.HandleFunc("DELETE /api/hosts/{host}/sessions/{session}/tags/{tag}", handlers.RemoveSessionTag)
 
 	// Recent commands. DELETE takes an optional {"command": "..."} body:
 	// with one it forgets that command, without one it clears the list.

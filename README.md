@@ -134,6 +134,28 @@ separate `stdout`/`stderr`, capped at 256 KB per stream by default, with
 Set a default host for host-less requests under **Settings → default host**
 (`default_host` in `settings.json`).
 
+### Session Tags
+
+Free-form labels (lowercased, spaces become dashes) that the Sessions page filters and
+groups by, each with a colour. Manage them from the web UI, `stogo`, MCP, or REST:
+
+| Method | Path | Body | Does |
+|---|---|---|---|
+| `GET` | `/api/tags` | | every tag: `name`, `hue`, `sessions` count |
+| `POST` | `/api/tags` | `{"name", "hue"?}` | create a tag ahead of use |
+| `PATCH` | `/api/tags/{tag}` | `{"name"?, "hue"?}` | rename everywhere (merges) and/or recolour |
+| `DELETE` | `/api/tags/{tag}` | | remove from every session, forget its colour |
+| `GET` | `/api/hosts/{host}/sessions/{session}/tags` | | one session's tags |
+| `PUT` | `/api/hosts/{host}/sessions/{session}/tags` | `{"tags": [...]}` | replace them |
+| `POST` | `/api/hosts/{host}/sessions/{session}/tags` | `{"tags": [...]}` | add some |
+| `DELETE` | `/api/hosts/{host}/sessions/{session}/tags/{tag}` | | remove one |
+
+`POST /api/hosts/{host}/sessions` also takes `"tags"`. These edit tags alone, so they never
+overwrite a session's icon or star. A tag keeps its colour (and stays listed with 0
+sessions) after its last session drops it, until it is deleted. MCP tools: `list_tags`,
+`get_session_tags`, `tag_session`, `untag_session`, `create_tag`, `update_tag`,
+`delete_tag`, plus a `tags` argument on `create_session`.
+
 ### CLI Client (`stogo`)
 
 A small native client for Linux/macOS that talks to the same API as the dashboard:
@@ -152,6 +174,11 @@ stogo kill mysession      # kill a session
 stogo tag mysession work  # tag a session (-work removes; stogo untag works too)
 stogo list -tag work      # only sessions tagged work (-tag -: untagged; -g: group by tag)
 stogo tags                # every tag, in its dashboard colour, with a session count
+stogo tags new later green     # create a tag ahead of use (colour name or hue 0-359)
+stogo tags rename work job     # rename a tag on every session (merges into an existing tag)
+stogo tags color job violet    # recolour a tag
+stogo tags rm job              # remove a tag from every session
+stogo new -tag work,infra api  # tag a session as you create it
 stogo paste-image mysession  # clipboard image -> session's host, path onto the
                              # clipboard (for a plain ssh you didn't start via stogo)
 stogo status              # server/host summary
