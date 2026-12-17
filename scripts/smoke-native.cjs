@@ -32,6 +32,8 @@ async function run(page) {
                 if (bytes instanceof Uint8Array) sent.push(new TextDecoder().decode(bytes));
             }
         };
+        window.opened = [];
+        window.open = url => opened.push(url);
         window.copies = [];
         Object.defineProperty(navigator, 'clipboard', {value: {
             readText: async () => 'one\ntwo',
@@ -62,6 +64,43 @@ async function run(page) {
         assert.deepEqual(await page.evaluate(() => copies), []);
         assert.deepEqual(await page.evaluate(() => sent), Array(3).fill('\x1b[200~one\rtwo\x1b[201~'));
     }
+    // Mouse-reporting TUIs must not receive either half of a local gesture.
+    const url = 'https://test.invalid/' + 'long/'.repeat(24) + '?mode=control';
+    await page.evaluate(url => {
+        sent.length = 0;
+        const data = new TextEncoder().encode('\x1b[2J\x1b[Hcopythis ' + url).buffer;
+        socket.onmessage({data});
+    }, url);
+    await page.waitForFunction(() => document.querySelector('.xterm-rows').textContent.includes('?mode=control'));
+    const rect = await page.$eval('.xterm-screen', el => el.getBoundingClientRect().toJSON());
+    const cols = await page.evaluate(() => Number(new URL(socket.url).searchParams.get('cols')));
+    const cell = rect.width / cols;
+    const y = rect.y + 8;
+    await page.mouse.move(rect.x + 1, y);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + 8 * cell, y, {steps: 10});
+    await page.mouse.up();
+    assert.deepEqual(await page.evaluate(() => copies), ['copythis']);
+    const linkX = rect.x + 15 * cell;
+    await page.mouse.move(linkX, y + 48);
+    await page.mouse.move(linkX + 15, y);
+    await page.mouse.move(linkX, y);
+    await new Promise(resolve => setTimeout(resolve, 120));
+    await page.mouse.click(linkX, y, {button: 'right'});
+    await page.click('[data-action="copy-link"]');
+    assert.equal(await page.evaluate(() => copies.at(-1)), url);
+    await page.mouse.move(linkX + 15, y);
+    await page.mouse.move(linkX, y);
+    await new Promise(resolve => setTimeout(resolve, 120));
+    await page.mouse.click(linkX, y);
+    assert.deepEqual(await page.evaluate(() => opened), [url]);
+    assert.deepEqual(await page.evaluate(() => sent), []);
+    await page.keyboard.down('Alt');
+    await page.mouse.click(linkX, y);
+    await page.keyboard.up('Alt');
+    assert.equal(await page.evaluate(() => sent.filter(v => v.startsWith('\x1b[<')).length), 2);
+    assert.deepEqual(await page.evaluate(() => opened), [url]);
+
 }
 
 (async () => {

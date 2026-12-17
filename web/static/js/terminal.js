@@ -332,7 +332,24 @@ function initTerminal(host, session) {
     var currentThemeId = localStorage.getItem("term-theme:" + host + ":" + session) || "default";
     var initialTheme = (TERMINAL_THEMES[currentThemeId] || TERMINAL_THEMES["default"]).theme;
 
+    // xterm links are rendered cells, not DOM anchors. Track both plain
+    // URLs and OSC 8 hyperlinks using their respective provider callbacks.
+    let hoveredLink = null;
+    let localPress = null;
+    const linkEvents = {
+        hover: (_, url) => { hoveredLink = url; },
+        leave: () => { hoveredLink = null; },
+    };
+    function openLocalLink(url) {
+        if (/^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
+    }
+    function activateLink(event, url) {
+        if (event.button === 0 && !event.altKey && !term.hasSelection()) openLocalLink(url);
+    }
     const term = new Terminal({
+        macOptionClickForcesSelection: true,
+        altClickMovesCursor: false,
+        linkHandler: { ...linkEvents, activate: activateLink },
         cursorBlink: true,
         fontSize: savedFontSize,
         fontFamily: "'SF Mono', 'Fira Code', 'Cascadia Code', monospace",
@@ -347,7 +364,7 @@ function initTerminal(host, session) {
     const fitAddon = new FitAddon.FitAddon();
     term.loadAddon(fitAddon);
 
-    const webLinksAddon = new WebLinksAddon.WebLinksAddon();
+    const webLinksAddon = new WebLinksAddon.WebLinksAddon(activateLink, linkEvents);
     term.loadAddon(webLinksAddon);
 
     const container = document.getElementById("terminal");
@@ -688,7 +705,6 @@ function initTerminal(host, session) {
         // pane surfaces as "?1;2c"-style garbage at the prompt. No keyboard
         // produces these byte shapes, so stripping them is safe.
         onDataDisposable = term.onData(function (data) {
-            if (localRelease && /^\x1b\[<\d+;\d+;\d+m$/.test(data)) return;
             if (!nativePTY) data = data.replace(reportReplyRegex, "");
             if (data.length === 0) return;
             ignoreOutputFor(ECHO_MS);
@@ -1271,22 +1287,40 @@ function initTerminal(host, session) {
         }
     });
 
-    // Commit a local selection on release, before a remote repaint can
-    // clear it. Never copy an incidental selection from a right-click.
-    let selecting = false;
-    let localRelease = false;
+    // Keep desktop left gestures on the client. xterm's built-in selection
+    // handles cell widths, wrapping, and double/triple clicks. With mouse
+    // reporting active it requires Shift (Option on macOS) on mousedown.
+    const macMouse = /Mac/.test(navigator.platform);
     container.addEventListener("mousedown", function (e) {
-        if (e.button === 0) selecting = e.shiftKey || term.modes.mouseTrackingMode === "none";
+        if (e.button !== 0) return;
+        localPress = null;
+        if (e.altKey) {
+            // Option is xterm's local override on macOS. Let real Option
+            // gestures pass to the remote application instead.
+            if (macMouse) Object.defineProperty(e, "altKey", {value: false});
+            return;
+        }
+        const tracked = term.modes.mouseTrackingMode !== "none";
+        localPress = { tracked, link: hoveredLink, x: e.clientX, y: e.clientY };
+        if (tracked) Object.defineProperty(e, macMouse ? "altKey" : "shiftKey", {value: true});
     }, true);
     document.addEventListener("mouseup", function (e) {
-        if (!selecting || e.button !== 0) return;
-        selecting = false;
-        // xterm can report a Shift-release even though the corresponding
-        // press was local. Suppress just that unmatched SGR mouse report.
-        localRelease = true;
-        setTimeout(() => { localRelease = false; }, 0);
+        if (!localPress || e.button !== 0) return;
+        const press = localPress;
+        localPress = null;
         const sel = term.getSelection();
         if (sel) clipCopy(sel).catch(() => showPasteStatus("Clipboard write failed", 2500));
+        if (!press.tracked || !container.contains(e.target)) return;
+
+        // xterm reports mouseup even when the press was local. Deliver the
+        // release only to its document selection listener, avoiding a remote
+        // release that clears the highlight and triggers TUI link handlers.
+        e.stopPropagation();
+        document.dispatchEvent(new MouseEvent("mouseup", e));
+        if (!sel && press.link && press.link === hoveredLink &&
+            Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5) {
+            openLocalLink(press.link);
+        }
     }, true);
 
     // Defense-in-depth mouse-mode filter, mirroring the relay's server-side
@@ -1545,16 +1579,6 @@ function initTerminal(host, session) {
         for (const img of imgs) await pasteImage(img);
     });
 
-    // Track the link under cursor for "Copy Link" in context menu
-    let hoveredLink = null;
-    container.addEventListener("mouseover", function (e) {
-        const linkEl = e.target.closest("a");
-        hoveredLink = linkEl ? linkEl.href : null;
-    });
-    container.addEventListener("mouseout", function (e) {
-        if (e.target.closest("a")) hoveredLink = null;
-    });
-
     // Right-click context menu: Copy / Copy Link / Paste
     const ctxMenu = document.createElement("div");
     ctxMenu.id = "ctx-menu";
@@ -1568,7 +1592,15 @@ function initTerminal(host, session) {
             hideCtxMenu();
         }
     });
-    document.addEventListener("keydown", hideCtxMenu);
+    document.addEventListener("keydown", function (e) {
+        if (ctxMenu.style.display === "none") return;
+        hideCtxMenu();
+        if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            term.focus();
+        }
+    }, true);
 
     // xterm sends mouse reports before contextmenu fires. Reserve the
     // complete right-button gesture locally unless Alt requests passthrough.
@@ -1611,9 +1643,9 @@ function initTerminal(host, session) {
                 if (action === "copy") {
                     await clipCopy(sel).catch(() => showPasteStatus("Clipboard write failed", 2500));
                 } else if (action === "copy-link") {
-                    clipCopy(linkForMenu);
+                    await clipCopy(linkForMenu).catch(() => showPasteStatus("Clipboard write failed", 2500));
                 } else if (action === "open-link") {
-                    window.open(linkForMenu, "_blank");
+                    openLocalLink(linkForMenu);
                 } else if (action === "paste") {
                     await pasteClipboard();
                 }
