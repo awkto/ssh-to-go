@@ -98,6 +98,13 @@ async function run(page) {
     await page.mouse.click(linkX, y, {button: 'middle'});
     assert.deepEqual(await page.evaluate(() => opened), [url, url]);
     assert.deepEqual(await page.evaluate(() => sent), []);
+    for (const [deltaY, count] of [[-100, 2], [100, 2], [-32, 1]]) {
+        await page.mouse.wheel({deltaY});
+        await page.waitForFunction(() => sent.length > 0, {timeout: 2000});
+        const report = await page.evaluate(() => sent.splice(0).join(''));
+        const button = deltaY < 0 ? 64 : 65;
+        assert.equal(report.split('\x1b[<' + button + ';').length - 1, count);
+    }
     await page.keyboard.down('Alt');
     await page.mouse.click(linkX, y);
     await page.keyboard.up('Alt');

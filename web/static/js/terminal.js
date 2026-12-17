@@ -583,6 +583,26 @@ function initTerminal(host, session) {
     const relayMode = nativePTY ? "native" : mode;
     const mouseParam = nativePTY || params.get("mouse") === "on" ? "on" : "off";
 
+    // xterm collapses a whole wheel tick to one mouse report. tmux
+    // consumes the first one entering copy mode without moving at all.
+    // Scale only synchronous, unmodified wheel reports from real scrolling.
+    const wheelScale = [1, 2, 3, 4].includes(Number(params.get("wheel")))
+        ? Number(params.get("wheel")) : 2;
+    let wheelEvent = null;
+    container.addEventListener("wheel", function (e) {
+        wheelEvent = e;
+    }, {capture: true, passive: true});
+
+    function wheelInput(data) {
+        const e = wheelEvent;
+        if (!e || !e.eventPhase || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey ||
+            !/^\x1b\[<6[45];\d+;\d+M$/.test(data)) return data;
+        // Preserve high-resolution trackpad deltas. Firefox may use lines.
+        const delta = Math.abs(e.deltaY);
+        if (e.deltaMode === 0 && delta < 48) return data;
+        return data.repeat(wheelScale);
+    }
+
     term.onBinary(function (data) {
         if (nativePTY && activeWs && activeWs.readyState === WebSocket.OPEN) {
             activeWs.send(Uint8Array.from(data, c => c.charCodeAt(0)));
@@ -705,7 +725,7 @@ function initTerminal(host, session) {
         // pane surfaces as "?1;2c"-style garbage at the prompt. No keyboard
         // produces these byte shapes, so stripping them is safe.
         onDataDisposable = term.onData(function (data) {
-            if (!nativePTY) data = data.replace(reportReplyRegex, "");
+            data = nativePTY ? wheelInput(data) : data.replace(reportReplyRegex, "");
             if (data.length === 0) return;
             ignoreOutputFor(ECHO_MS);
             if (ws.readyState === WebSocket.OPEN) {
@@ -1407,13 +1427,8 @@ function initTerminal(host, session) {
     // never match), and DSR status (CSI 0n). See onData below (issue #79).
     const reportReplyRegex = /\x1b\[\?[0-9;]*c|\x1b\[>[0-9;]*c|\x1b\[[0-9]+;[0-9]+R|\x1b\[0n/g;
 
-    // No manual wheel forwarding. On the normal buffer, xterm.js's native
-    // viewport handles wheel and touch scrolling against its local
-    // 5000-row scrollback (which the relay prefilled via tmux capture-pane
-    // on attach). On the alternate buffer, mouse tracking is live (the
-    // filter above passes the TUI's enables through), so xterm.js itself
-    // encodes wheel/clicks as mouse reports that flow through onData into
-    // the pane — no extra wiring needed here.
+    // Control mode retains xterm's local scrollback. Native PTY wheel
+    // acceleration is confined to mouse reports in wheelInput above.
 
     // Clipboard helper that works on HTTP (non-secure contexts)
     function clipCopy(text) {
