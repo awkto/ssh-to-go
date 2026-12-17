@@ -42,6 +42,18 @@ async function run(page) {
     });
     await page.goto('https://test.invalid/terminal/example/test');
     await page.waitForSelector('#ws-status.connected');
+    assert.match(await page.evaluate(() => socket.url), /mouse=off&mode=control/);
+    await page.evaluate(() => {
+        const text = 'history line\r\n'.repeat(100) + 'last line';
+        socket.onmessage({data: new TextEncoder().encode(text).buffer});
+    });
+    await page.waitForFunction(() => document.querySelector('.xterm-rows').textContent.includes('last line'));
+    await page.mouse.move(150, 150);
+    await page.mouse.wheel({deltaY: -120});
+    await page.waitForFunction(() => !document.querySelector('.xterm-rows').textContent.includes('last line'), {timeout: 2000});
+    assert.deepEqual(await page.evaluate(() => sent), []);
+    await page.goto('https://test.invalid/terminal/example/test?mode=native');
+    await page.waitForSelector('#ws-status.connected');
     assert.match(await page.evaluate(() => socket.url), /mode=native&cols=\d+&rows=\d+/);
     for (const modes of ['', '\x1b[?1049h\x1b[?1002h\x1b[?1006h']) {
         await page.evaluate(prefix => {

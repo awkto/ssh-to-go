@@ -576,11 +576,12 @@ function initTerminal(host, session) {
         }
     }
 
-    // Keep the old pipelines selectable for side-by-side testing.
+    // Local history avoids a network round trip and tmux repaint per tick.
+    // Keep direct PTY and existing wheel trial URLs available for comparison.
     const params = new URLSearchParams(location.search);
     const mode = params.get("mode");
-    const nativePTY = mode !== "control" && mode !== "legacy";
-    const relayMode = nativePTY ? "native" : mode;
+    const nativePTY = mode === "native" || (!mode && /^[1-4]$/.test(params.get("wheel")));
+    const relayMode = nativePTY ? "native" : mode === "legacy" ? "legacy" : "control";
     const mouseParam = nativePTY || params.get("mouse") === "on" ? "on" : "off";
 
     // xterm collapses a whole wheel tick to one mouse report. tmux
@@ -1664,8 +1665,8 @@ function initTerminal(host, session) {
         items += '<div class="ctx-item" data-action="paste">Paste</div>';
         ctxMenu.innerHTML = items;
         ctxMenu.style.display = "block";
-        ctxMenu.style.left = Math.min(e.clientX, window.innerWidth - 160) + "px";
-        ctxMenu.style.top = Math.min(e.clientY, window.innerHeight - 120) + "px";
+        ctxMenu.style.left = Math.min(e.clientX + 6, window.innerWidth - 160) + "px";
+        ctxMenu.style.top = Math.min(e.clientY + 6, window.innerHeight - 120) + "px";
 
         // Stash the link for the click handler
         const linkForMenu = hoveredLink;
