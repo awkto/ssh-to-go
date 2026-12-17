@@ -702,6 +702,15 @@ func relayControlMode(ctx context.Context, ws *websocket.Conn, client *ssh.Clien
 					}
 					continue
 				}
+				if msg.Type == "modified-enter" {
+					// tmux negotiates the encoding with the pane, including
+					// when the app enabled extended keys before we attached.
+					switch msg.Data {
+					case "S-Enter", "C-Enter", "C-S-Enter":
+						sendCmd(cmdIgnore, "send-keys -t "+target+" "+msg.Data)
+					}
+					continue
+				}
 				if msg.Type == "paste" {
 					for _, c := range pasteCmds(target, msg.Data) {
 						sendCmd(cmdIgnore, c)

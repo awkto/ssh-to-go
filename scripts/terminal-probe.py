@@ -19,10 +19,16 @@ try:
             if not chunk:
                 break
             data.extend(chunk)
+        if data == b'\x1e':
+            os.write(1, b'\x1b[>4;2mEXTENDED\r\n')
+            continue
+        if data == b'\x1f':
+            os.write(1, b'\x1b[>4;0mLEGACY\r\n')
+            continue
         summary = f'{len(data)} {hashlib.sha256(data).hexdigest()}'
         if len(data) <= 32:
             summary += ' ' + data.hex()
         os.write(1, ('RX ' + summary + '\r\n').encode())
 finally:
-    os.write(1, b'\x1b[?2004l')
+    os.write(1, b'\x1b[>4;0m\x1b[?2004l')
     termios.tcsetattr(0, termios.TCSANOW, old)

@@ -62,6 +62,20 @@ async function run() {
             await delay(600);
             await page.reload();
             const result = await probe(page,capture);
+            tmux('send-keys','-t',pane,'-H','1e');
+            await delay(300);
+            await page.reload();
+            const modified = await probe(page,capture,true);
+            console.log(mode, 'extended after reload', modified);
+            const enter = ['Enter','Shift+Enter','Control+Enter','Control+Shift+Enter'];
+            if (enter.some(key => modified[key] === 'missing') ||
+                new Set(enter.map(key => modified[key])).size !== 4 ||
+                result['Alt+ArrowRight'] !== '1b5b313b3343') {
+                console.error('Extended key negotiation failed. Check tmux extended-keys and terminal features.');
+                process.exitCode = 1;
+            }
+            tmux('send-keys','-t',pane,'-H','1f');
+            await delay(300);
             await page.setViewport({width:895,height:650});
             await delay(600);
             result.resize = await page.evaluate(() => {

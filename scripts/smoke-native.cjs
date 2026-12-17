@@ -33,7 +33,7 @@ async function run(page) {
             }
             send(bytes) {
                 if (bytes instanceof Uint8Array) sent.push(new TextDecoder().decode(bytes));
-                else if (JSON.parse(bytes).type === "paste") sent.push(JSON.parse(bytes));
+                else if (["paste","modified-enter"].includes(JSON.parse(bytes).type)) sent.push(JSON.parse(bytes));
             }
         };
         window.opened = [];
@@ -75,9 +75,26 @@ async function run(page) {
     });
     await page.waitForFunction(() => sent.length === 3, {timeout: 3000});
     assert.deepEqual(await page.evaluate(() => sent[2]), {type:'paste',data:'/tmp/fixture.png '});
+    const modifiedEnter = async () => {
+        await page.focus('.xterm-helper-textarea');
+        await page.evaluate(() => { sent.length = 0; });
+        await page.keyboard.down('Shift');
+        await page.keyboard.press('Enter');
+        await page.keyboard.up('Shift');
+        return page.evaluate(() => sent);
+    };
+    assert.deepEqual(await modifiedEnter(), [{type:'modified-enter', data:'S-Enter'}]);
     await page.goto('https://test.invalid/terminal/example/test?mode=native');
     await page.waitForSelector('#ws-status.connected');
     assert.match(await page.evaluate(() => socket.url), /mode=native&cols=\d+&rows=\d+/);
+    assert.deepEqual(await modifiedEnter(), ['\r']);
+    for (const [mode, expected] of [['4;2', '\x1b[27;2;13~'], ['4;0', '\r']]) {
+        await page.evaluate(mode => {
+            socket.onmessage({data:new TextEncoder().encode('\x1b[>' + mode + 'm').buffer});
+        }, mode);
+        await new Promise(resolve => setTimeout(resolve, 100));
+        assert.deepEqual(await modifiedEnter(), [expected]);
+    }
     for (const modes of ['', '\x1b[?1049h\x1b[?1002h\x1b[?1006h']) {
         await page.evaluate(prefix => {
             const data = new TextEncoder().encode(prefix + '\x1b[?2004hhello world').buffer;

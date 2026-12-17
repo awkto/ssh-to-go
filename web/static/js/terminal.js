@@ -628,6 +628,7 @@ function initTerminal(host, session) {
         const decoder = new TextDecoder("utf-8");
 
         ws.onopen = function () {
+            modifyOtherKeys = false;
             statusEl.className = "status connected";
             ignoreOutputFor(CONNECT_MS);
             // A fresh relay starts on the normal buffer with a fresh
@@ -1630,9 +1631,48 @@ function initTerminal(host, session) {
     // the key's meaning for vim, readline and the rest. If no paste event
     // follows (clipboard access refused), the ^V is sent anyway. Not on
     // macOS, where Cmd+V is paste and Ctrl+V stays an ordinary key.
+    // xterm.js 5.3 collapses modified Enter to CR. A native tmux client
+    // explicitly requests xterm modifyOtherKeys, independently of the
+    // inner pane's protocol. Reset that negotiation on each connection.
+    let modifyOtherKeys = false;
+    if (nativePTY) {
+        term.parser.registerCsiHandler({prefix: ">", final: "m"}, function (args) {
+            if (args[0] !== 4 && args[0] !== 0) return false;
+            modifyOtherKeys = args[0] === 4 && (args[1] === 1 || args[1] === 2);
+            return true;
+        });
+        term.parser.registerCsiHandler({prefix: ">", final: "n"}, function (args) {
+            if (args[0] !== 4) return false;
+            modifyOtherKeys = false;
+            return true;
+        });
+    }
     let ctrlVPending = null;
-    if (!/Mac|iPhone|iPad/.test(navigator.platform)) {
-        term.attachCustomKeyEventHandler(function (e) {
+    const appleKeyboard = /Mac|iPhone|iPad/.test(navigator.platform);
+    term.attachCustomKeyEventHandler(function (e) {
+        if (e.type !== "keydown" || e.isComposing || e.metaKey) return true;
+        if (e.key === "Enter" && !e.altKey && (e.shiftKey || e.ctrlKey) &&
+            (relayMode === "control" || modifyOtherKeys)) {
+            e.preventDefault();
+            if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+                if (relayMode === "control") {
+                    const key = (e.ctrlKey ? "C-" : "") + (e.shiftKey ? "S-" : "") + "Enter";
+                    activeWs.send(JSON.stringify({type: "modified-enter", data: key}));
+                } else {
+                    const modifier = 1 + Number(e.shiftKey) + 4 * Number(e.ctrlKey);
+                    sendBytes(new TextEncoder().encode(`\x1b[27;${modifier};13~`));
+                }
+            }
+            return false;
+        }
+        // xterm maps Alt+arrows to Ctrl+arrows on non-Apple desktops.
+        if (!appleKeyboard && e.altKey && !e.shiftKey && !e.ctrlKey &&
+            (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+            e.preventDefault();
+            sendBytes(new TextEncoder().encode(e.key === "ArrowLeft" ? "\x1b[1;3D" : "\x1b[1;3C"));
+            return false;
+        }
+        if (!appleKeyboard) {
             if (e.type === "keydown" && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
                 if (e.code === "KeyV") return false; // browser paste event
                 if (e.code === "KeyC" && term.hasSelection()) {
@@ -1649,9 +1689,9 @@ function initTerminal(host, session) {
                 }, 150);
                 return false;
             }
-            return true;
-        });
-    }
+        }
+        return true;
+    });
 
     container.addEventListener("dragover", function (e) {
         if (e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files")) e.preventDefault();

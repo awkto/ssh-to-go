@@ -3,7 +3,7 @@
 const {createHash} = require('node:crypto');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-module.exports = async function probe(page, capture) {
+module.exports = async function probe(page, capture, extended = false) {
     const results = {};
     const check = async (name, action, expected) => {
         const before = capture();
@@ -24,8 +24,9 @@ module.exports = async function probe(page, capture) {
     await page.waitForSelector('#ws-status.connected', {timeout: 5000});
     await page.focus('.xterm-helper-textarea');
     await delay(500);
-    for (const key of ['Enter','Shift+Enter','Control+Enter','Control+ArrowLeft','Alt+ArrowRight',
-        'Control+Backspace','Control+Delete','Home','End','PageUp','PageDown','Escape','Alt+b','Control+c']) {
+    const keysToTest = extended ? ['Enter','Shift+Enter','Control+Enter','Control+Shift+Enter','Control+Backspace'] : ['Enter','Shift+Enter','Control+Enter','Control+ArrowLeft','Alt+ArrowRight',
+        'Control+Backspace','Control+Delete','Home','End','PageUp','PageDown','Escape','Alt+b','Control+c'];
+    for (const key of keysToTest) {
         await check(key, async () => {
             const keys = key.split('+');
             const last = keys.pop();
@@ -34,6 +35,7 @@ module.exports = async function probe(page, capture) {
             for (const mod of keys.reverse()) await page.keyboard.up(mod);
         });
     }
+    if (extended) return results;
     for (const [name, text] of [['multiline','one\n\ttwo 🌏'],['large','λ🌏abc'.repeat(9000)]]) {
         await check(name, () => page.evaluate(value => {
             const clipboardData = new DataTransfer();
