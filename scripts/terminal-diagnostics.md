@@ -14,3 +14,13 @@ The local loopback WebSocket bridge attaches authentication only for the random 
 A nonzero exit signals missing key output, a paste digest mismatch or a failed basic resize check. Key byte differences are reported for review. The two paste fixtures check bracket markers, newline conversion, tabs, Unicode and a payload beyond 64 KiB. Resize checks for remaining output and replacement characters. This does not assess every visual artifact or application-specific shortcut.
 
 For a browser-only regression run without a server or token, use `node scripts/smoke-native.cjs`.
+
+## Remote clipboard trial
+
+On the diagnostics build only, append `?osc52=ask` to a terminal URL to enable the OSC 52 trial. Run this harmless sample in that pane.
+
+```sh
+printf '\033]52;c;dHJpYWw=\007'
+```
+
+Right-click, select **Review remote copy…** and confirm to copy the word “trial”. The offer expires in 30 seconds. The preview shows the first 300 characters. Accepting copies the complete text, up to 64 KiB. Only accept offers you expect. The handler ignores read requests and never sends local clipboard contents back to the program. A native PTY may have OSC 52 filtered by tmux before the browser sees it.

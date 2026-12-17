@@ -1516,6 +1516,34 @@ function initTerminal(host, session) {
         if (ms) pasteStatusTimer = setTimeout(function () { pasteStatus.style.display = "none"; }, ms);
     }
 
+    // OSC 52 is untrusted terminal output. Never answer clipboard queries.
+    // In the opt-in trial a write only queues a short-lived offer. A user
+    // gesture and confirmation are required before touching the clipboard.
+    let offeredCopy = null;
+    let offerTimer;
+    if (params.get("osc52") === "ask") {
+        term.parser.registerOscHandler(52, function (data) {
+            if (!/^(?:c)?;[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length > 87400) return true;
+            try {
+                const raw = atob(data.slice(data.indexOf(";") + 1));
+                if (!raw.length || raw.length > 65536) return true;
+                const text = new TextDecoder("utf-8", {fatal: true}).decode(
+                    Uint8Array.from(raw, c => c.charCodeAt(0)));
+                if (!text || text.includes("\0")) return true;
+                offeredCopy = {text, socket: activeWs, expires: Date.now() + 30000};
+                clearTimeout(offerTimer);
+                offerTimer = setTimeout(() => { offeredCopy = null; }, 30000);
+                showPasteStatus("Remote copy available in the right-click menu for 30 seconds", 3500);
+            } catch (_) { /* Ignore malformed base64 and invalid UTF-8. */ }
+            return true;
+        });
+    }
+
+    function currentOffer() {
+        return offeredCopy && offeredCopy.socket === activeWs &&
+            activeWs?.readyState === WebSocket.OPEN && Date.now() < offeredCopy.expires ? offeredCopy : null;
+    }
+
     async function pasteImage(blob) {
         showPasteStatus("Uploading image…");
         try {
@@ -1673,6 +1701,8 @@ function initTerminal(host, session) {
 
         const sel = term.getSelection();
         let items = "";
+        const offer = currentOffer();
+        if (offer) items += '<div class="ctx-item" data-action="remote-copy">Review remote copy…</div>';
         if (sel) {
             items += '<div class="ctx-item" data-action="copy">Copy</div>';
         }
@@ -1696,7 +1726,17 @@ function initTerminal(host, session) {
             el.addEventListener("click", async function () {
                 hideCtxMenu();
                 const action = this.dataset.action;
-                if (action === "copy") {
+                if (action === "remote-copy") {
+                    if (offer && currentOffer() === offer) {
+                        offeredCopy = null;
+                        const preview = JSON.stringify(offer.text.slice(0, 300)) +
+                            (offer.text.length > 300 ? "…" : "");
+                        if (confirm("Replace your local clipboard with " + offer.text.length +
+                            " characters from the remote terminal?\n\n" + preview)) {
+                            await clipCopy(offer.text).catch(() => showPasteStatus("Clipboard write failed", 2500));
+                        }
+                    } else showPasteStatus("Remote copy expired or changed", 2500);
+                } else if (action === "copy") {
                     await clipCopy(sel).catch(() => showPasteStatus("Clipboard write failed", 2500));
                 } else if (action === "copy-link") {
                     await clipCopy(linkForMenu).catch(() => showPasteStatus("Clipboard write failed", 2500));

@@ -8,6 +8,9 @@ async function run(page) {
     await page.setRequestInterception(true);
     page.on('request', request => {
         const file = 'web' + new URL(request.url()).pathname;
+        if (file.endsWith('/paste-image')) {
+            return request.respond({contentType:'application/json',body:JSON.stringify({path:'/tmp/fixture.png'})});
+        }
         if (request.isNavigationRequest()) {
             const html = fs.readFileSync('web/templates/terminal.html', 'utf8');
             return request.respond({contentType: 'text/html', body: html.replace('{{.ScrollbackLines}}', '5000')});
@@ -64,6 +67,14 @@ async function run(page) {
     assert.deepEqual(await page.evaluate(() => sent), [
         {type: 'paste', data: 'one\n\ttwo 🌏'}, {type: 'paste', data: 'one\ntwo'}
     ]);
+    await page.evaluate(() => {
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File(['fixture'], 'shot.png', {type:'image/png'}));
+        document.querySelector('.xterm-helper-textarea').dispatchEvent(
+            new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
+    });
+    await page.waitForFunction(() => sent.length === 3, {timeout: 3000});
+    assert.deepEqual(await page.evaluate(() => sent[2]), {type:'paste',data:'/tmp/fixture.png '});
     await page.goto('https://test.invalid/terminal/example/test?mode=native');
     await page.waitForSelector('#ws-status.connected');
     assert.match(await page.evaluate(() => socket.url), /mode=native&cols=\d+&rows=\d+/);
@@ -136,6 +147,25 @@ async function run(page) {
     await page.mouse.click(rect.x + cell, y, {button: 'middle'});
     assert.equal(await page.evaluate(() => sent.filter(v => v.startsWith('\x1b[<')).length), 4);
     assert.deepEqual(await page.evaluate(() => opened), [url, url]);
+    await page.goto('https://test.invalid/terminal/example/test?osc52=ask');
+    await page.waitForSelector('#ws-status.connected');
+    const osc = value => page.evaluate(payload => {
+        socket.onmessage({data:new TextEncoder().encode('\x1b]52;c;' + payload + '\x07').buffer});
+    }, value);
+    await osc('?');
+    await osc('invalid!');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.deepEqual(await page.evaluate(() => [sent, copies]), [[], []]);
+    for (const accept of [false,true]) {
+        await osc(Buffer.from('review 🌏').toString('base64'));
+        await new Promise(resolve => setTimeout(resolve, 100));
+        await page.mouse.click(rect.x + 10, y, {button:'right'});
+        assert.deepEqual(await page.evaluate(() => copies), []);
+        page.once('dialog', dialog => accept ? dialog.accept() : dialog.dismiss());
+        await page.click('[data-action="remote-copy"]');
+        assert.deepEqual(await page.evaluate(() => copies), accept ? ['review 🌏'] : []);
+    }
+
 }
 
 (async () => {
