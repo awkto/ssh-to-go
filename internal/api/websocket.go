@@ -3,6 +3,7 @@ package api
 import (
 	"log"
 	"net/http"
+	"strconv"
 
 	"github.com/awkto/ssh-to-go/internal/relay"
 	"nhooyr.io/websocket"
@@ -26,10 +27,7 @@ func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		// Allow connections from any origin for local dev
-		InsecureSkipVerify: true,
-	})
+	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		log.Printf("websocket accept: %v", err)
 		return
@@ -41,6 +39,8 @@ func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 
 	mouse := r.URL.Query().Get("mouse")
 	mode := r.URL.Query().Get("mode")
+	cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
+	rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
 
 	log.Printf("terminal attached: host=%s session=%s mouse=%q mode=%q", hostName, sessionName, mouse, mode)
 
@@ -48,7 +48,7 @@ func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 		r.Context(), ws,
 		hostCfg.DialAddress(), hostCfg.User, h.resolveKey(hostCfg),
 		sessionName, h.Settings.TmuxWindowSize(),
-		relay.Options{Mouse: mouse, Mode: mode, HistoryLimit: h.Settings.ScrollbackLines(), Host: hostName},
+		relay.Options{Cols: cols, Rows: rows, Mouse: mouse, Mode: mode, HistoryLimit: h.Settings.ScrollbackLines(), Host: hostName},
 	)
 	if err != nil {
 		log.Printf("relay error: %v", err)

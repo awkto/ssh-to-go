@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -26,6 +27,8 @@ type resizeMsg struct {
 
 // Options controls per-attach relay behavior.
 type Options struct {
+	// Initial browser grid for a native PTY, before tmux paints.
+	Cols, Rows int
 	// Mouse controls whether tmux mouse mode is enabled for this attach.
 	// Default ("on" or "") matches historical behavior for the web client.
 	// "off" skips the set-option so the client can handle scroll gestures
@@ -75,6 +78,12 @@ func RelayWithOptions(ctx context.Context, ws *websocket.Conn, address, user, ke
 
 	// Default size, will be resized by first client message
 	cols, rows := 80, 24
+	if opts.Mode == "native" {
+		if opts.Cols > 0 && opts.Cols <= 1000 && opts.Rows > 0 && opts.Rows <= 1000 {
+			cols, rows = opts.Cols, opts.Rows
+		}
+		opts.Mouse = "on" // bypass the legacy output filter
+	}
 	session, err := sshutil.Shell(client, cols, rows)
 	if err != nil {
 		return fmt.Errorf("shell: %w", err)
@@ -125,7 +134,10 @@ func RelayWithOptions(ctx context.Context, ws *websocket.Conn, address, user, ke
 		histInline = fmt.Sprintf("set-option -g history-limit %d \\; ", opts.HistoryLimit)
 	}
 	var cmd string
-	if opts.Mouse == "off" {
+	if opts.Mode == "native" {
+		// Attach only. Never recreate a session or change shared tmux options.
+		cmd = nativeAttach(sessionName)
+	} else if opts.Mouse == "off" {
 		cmd = fmt.Sprintf(
 			`printf '%%s\x00' "$(tty)"; `+
 				`tmux has-session -t %q 2>/dev/null || tmux %snew-session -d -s %q; `+
@@ -145,20 +157,14 @@ func RelayWithOptions(ctx context.Context, ws *websocket.Conn, address, user, ke
 	}
 
 	// Read the TTY path from stdout (everything before the NUL delimiter).
-	ttyBuf := make([]byte, 256)
-	ttyPath := ""
-	n, err := stdout.Read(ttyBuf)
-	if err == nil && n > 0 {
-		chunk := string(ttyBuf[:n])
-		if idx := strings.IndexByte(chunk, 0); idx >= 0 {
-			ttyPath = chunk[:idx]
-			// Forward any remaining bytes after the NUL to the WebSocket
-			remainder := chunk[idx+1:]
-			if len(remainder) > 0 {
-				_ = ws.Write(ctx, websocket.MessageBinary, []byte(remainder))
-			}
-		}
+	reader := bufio.NewReader(stdout)
+	tty, err := reader.ReadSlice(0)
+	if err != nil {
+		return fmt.Errorf("read PTY name: %w", err)
 	}
+	ttyPath := string(tty[:len(tty)-1])
+	// Keep any output received alongside the delimiter in the same stream.
+	stdout = reader
 
 	// Send the TTY path to the client as a control message
 	if ttyPath != "" {
@@ -346,4 +352,9 @@ func PipeIO(ctx context.Context, client *ssh.Client, sessionName string, r io.Re
 
 	cmd := fmt.Sprintf("tmux attach-session -t %q", sessionName)
 	return session.Run(cmd)
+}
+
+func nativeAttach(name string) string {
+	target := "'=" + strings.ReplaceAll(name, "'", "'\\''") + "'"
+	return `printf '%s\000' "$(tty)"; exec tmux attach-session -t ` + target
 }

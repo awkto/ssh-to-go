@@ -174,7 +174,7 @@ func TestBuildCreateCmdAgainstRealTmux(t *testing.T) {
 		Mouse:        true,
 	})
 	// The remote runs this through a shell; -L keeps it off the user's server.
-	cmd = strings.ReplaceAll(cmd, "tmux ", "tmux -L "+sock+" ")
+	cmd = strings.ReplaceAll(cmd, "tmux ", "tmux -f /dev/null -L "+sock+" ")
 	if out, err := exec.Command("sh", "-c", cmd).CombinedOutput(); err != nil {
 		t.Fatalf("run %q: %v\n%s", cmd, err, out)
 	}
@@ -242,7 +242,7 @@ func TestCreateGuardRejectsMissingDirWithRealTmux(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "not", "there")
 
 	cmd := buildCreateCmd("guardtest", CreateOptions{Cwd: missing})
-	cmd = strings.ReplaceAll(cmd, "tmux ", "tmux -L "+sock+" ")
+	cmd = strings.ReplaceAll(cmd, "tmux ", "tmux -f /dev/null -L "+sock+" ")
 	out, err := exec.Command("sh", "-c", cmd).CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected failure for missing dir, got success: %s", out)

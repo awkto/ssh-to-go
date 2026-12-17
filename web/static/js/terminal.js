@@ -336,7 +336,7 @@ function initTerminal(host, session) {
         cursorBlink: true,
         fontSize: savedFontSize,
         fontFamily: "'SF Mono', 'Fira Code', 'Cascadia Code', monospace",
-        rightClickSelectsWord: true,
+        rightClickSelectsWord: false,
         // Server-configured scrollback depth (settings.scrollback_lines),
         // sized to match the tmux history-limit so the deep prefill isn't
         // truncated. Falls back to 5000 if the page didn't inject it.
@@ -559,28 +559,22 @@ function initTerminal(host, session) {
         }
     }
 
-    // Relay pipeline: "control" (default) attaches via tmux control mode —
-    // history comes from capture-pane over the control channel and live
-    // output as %output events, so nothing ever repaints and the local
-    // scrollback stays accurate. Add ?mode=legacy to the page URL to fall
-    // back to the classic PTY attach pipeline for comparison.
-    const relayMode = new URLSearchParams(location.search).get("mode") === "legacy" ? "" : "control";
-    // App/passthrough mode (spike): ?mouse=on passes through to the relay. With
-    // ?mode=legacy&mouse=on the relay does a plain PTY attach with NO alt-screen
-    // / mouse-tracking stripping, so xterm.js is a real terminal — the clean host
-    // for Claude Code's fullscreen (GPU/no-flicker) renderer, which owns the
-    // alt-screen and uses DECSET 2026 sync (which the stripper never touched).
-    // Defaults to "off" (today's scroll-first behaviour) — opt-in only.
-    const mouseParam = new URLSearchParams(location.search).get("mouse") === "on" ? "on" : "off";
+    // Keep the old pipelines selectable for side-by-side testing.
+    const params = new URLSearchParams(location.search);
+    const mode = params.get("mode");
+    const nativePTY = mode !== "control" && mode !== "legacy";
+    const relayMode = nativePTY ? "native" : mode;
+    const mouseParam = nativePTY || params.get("mouse") === "on" ? "on" : "off";
+
+    term.onBinary(function (data) {
+        if (nativePTY && activeWs && activeWs.readyState === WebSocket.OPEN) {
+            activeWs.send(Uint8Array.from(data, c => c.charCodeAt(0)));
+        }
+    });
 
     function connect() {
         const proto = location.protocol === "https:" ? "wss:" : "ws:";
-        // mouse=off opts into the relay's native-client pipeline: tmux history
-        // is prefilled via capture-pane, and mouse-tracking + alt-screen escape
-        // sequences are stripped server-side. xterm.js then drives smooth
-        // scrolling locally against its own scrollback instead of tmux's
-        // row-quantised copy-mode wheel handler.
-        const url = `${proto}//${location.host}/ws/${encodeURIComponent(host)}/${encodeURIComponent(session)}?mouse=${mouseParam}${relayMode ? "&mode=" + relayMode : ""}`;
+        const url = `${proto}//${location.host}/ws/${encodeURIComponent(host)}/${encodeURIComponent(session)}?mouse=${mouseParam}&mode=${relayMode}&cols=${term.cols}&rows=${term.rows}`;
         const ws = new WebSocket(url);
         activeWs = ws;
         ws.binaryType = "arraybuffer";
@@ -604,9 +598,8 @@ function initTerminal(host, session) {
             // buffer and re-asserts mouse modes if a TUI is running).
             mouseFilterAlt = false;
             mouseFilterPending = "";
-            if (relayMode === "control") {
-                // The server resends the full tmux history on every
-                // (re)connect; start from a clean buffer so it never stacks.
+            if (nativePTY || relayMode === "control") {
+                // A fresh PTY negotiates terminal modes from scratch.
                 term.reset();
             }
             // A fresh relay knows nothing of a previous override; start from
@@ -627,6 +620,11 @@ function initTerminal(host, session) {
             if (e.data instanceof ArrayBuffer) {
                 // Filter mouse mode sequences from binary data
                 var bytes = new Uint8Array(e.data);
+                if (nativePTY) {
+                    term.write(bytes);
+                    noteOutput();
+                    return;
+                }
                 var str = decoder.decode(bytes, { stream: true });
                 var filtered = filterMouseSeqs(str);
                 if (filtered.length > 0) {
@@ -690,11 +688,16 @@ function initTerminal(host, session) {
         // pane surfaces as "?1;2c"-style garbage at the prompt. No keyboard
         // produces these byte shapes, so stripping them is safe.
         onDataDisposable = term.onData(function (data) {
-            data = data.replace(reportReplyRegex, "");
+            if (localRelease && /^\x1b\[<\d+;\d+;\d+m$/.test(data)) return;
+            if (!nativePTY) data = data.replace(reportReplyRegex, "");
             if (data.length === 0) return;
             ignoreOutputFor(ECHO_MS);
             if (ws.readyState === WebSocket.OPEN) {
-                ws.send(new TextEncoder().encode(data));
+                // Keep large pastes below the relay’s 64 KiB frame limit.
+                const bytes = new TextEncoder().encode(data);
+                for (let i = 0; i < bytes.length; i += 32768) {
+                    ws.send(bytes.subarray(i, i + 32768));
+                }
             }
         });
 
@@ -1268,18 +1271,23 @@ function initTerminal(host, session) {
         }
     });
 
-    // Copy-on-select: automatically copy highlighted text to clipboard
-    // Uses a brief delay so the selection is finalized before copying
-    let copyTimer = null;
-    term.onSelectionChange(function () {
-        clearTimeout(copyTimer);
-        copyTimer = setTimeout(function () {
-            const sel = term.getSelection();
-            if (sel) {
-                clipCopy(sel);
-            }
-        }, 150);
-    });
+    // Commit a local selection on release, before a remote repaint can
+    // clear it. Never copy an incidental selection from a right-click.
+    let selecting = false;
+    let localRelease = false;
+    container.addEventListener("mousedown", function (e) {
+        if (e.button === 0) selecting = e.shiftKey || term.modes.mouseTrackingMode === "none";
+    }, true);
+    document.addEventListener("mouseup", function (e) {
+        if (!selecting || e.button !== 0) return;
+        selecting = false;
+        // xterm can report a Shift-release even though the corresponding
+        // press was local. Suppress just that unmatched SGR mouse report.
+        localRelease = true;
+        setTimeout(() => { localRelease = false; }, 0);
+        const sel = term.getSelection();
+        if (sel) clipCopy(sel).catch(() => showPasteStatus("Clipboard write failed", 2500));
+    }, true);
 
     // Defense-in-depth mouse-mode filter, mirroring the relay's server-side
     // filter (which is authoritative). Mouse-tracking ENABLES are dropped
@@ -1376,7 +1384,7 @@ function initTerminal(host, session) {
 
     function sendText(text) {
         if (text && activeWs && activeWs.readyState === WebSocket.OPEN) {
-            activeWs.send(new TextEncoder().encode(text));
+            term.paste(text);
         }
     }
 
@@ -1507,6 +1515,14 @@ function initTerminal(host, session) {
     let ctrlVPending = null;
     if (!/Mac|iPhone|iPad/.test(navigator.platform)) {
         term.attachCustomKeyEventHandler(function (e) {
+            if (e.type === "keydown" && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
+                if (e.code === "KeyV") return false; // browser paste event
+                if (e.code === "KeyC" && term.hasSelection()) {
+                    e.preventDefault();
+                    clipCopy(term.getSelection()).catch(() => showPasteStatus("Clipboard write failed", 2500));
+                    return false;
+                }
+            }
             if (e.type === "keydown" && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && e.code === "KeyV") {
                 clearTimeout(ctrlVPending);
                 ctrlVPending = setTimeout(function () {
@@ -1554,7 +1570,17 @@ function initTerminal(host, session) {
     });
     document.addEventListener("keydown", hideCtxMenu);
 
+    // xterm sends mouse reports before contextmenu fires. Reserve the
+    // complete right-button gesture locally unless Alt requests passthrough.
+    for (const type of ["mousedown", "mouseup", "mousemove"]) {
+        container.addEventListener(type, function (e) {
+            if (!e.altKey && (type === "mousemove" ? e.buttons & 2 : e.button === 2)) {
+                e.stopPropagation();
+            }
+        }, true);
+    }
     container.addEventListener("contextmenu", function (e) {
+        if (e.altKey) { e.preventDefault(); return; }
         e.preventDefault();
 
         const sel = term.getSelection();
@@ -1583,7 +1609,7 @@ function initTerminal(host, session) {
                 hideCtxMenu();
                 const action = this.dataset.action;
                 if (action === "copy") {
-                    clipCopy(term.getSelection());
+                    await clipCopy(sel).catch(() => showPasteStatus("Clipboard write failed", 2500));
                 } else if (action === "copy-link") {
                     clipCopy(linkForMenu);
                 } else if (action === "open-link") {

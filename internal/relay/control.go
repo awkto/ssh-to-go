@@ -723,8 +723,17 @@ func relayControlMode(ctx context.Context, ws *websocket.Conn, client *ssh.Clien
 	select {
 	case err = <-waitCh:
 	case <-ctx.Done():
-		session.Close()
-		err = <-waitCh
+		// A control client has no PTY to hang up. Ask this client to
+		// detach before closing SSH so it cannot remain attached on EOF.
+		go func() {
+			sendCmd(cmdIgnore, "detach-client")
+		}()
+		select {
+		case err = <-waitCh:
+		case <-time.After(time.Second):
+			session.Close()
+			err = <-waitCh
+		}
 	}
 
 	cancel()
