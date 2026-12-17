@@ -95,12 +95,16 @@ async function run(page) {
     await page.mouse.click(linkX, y);
     assert.deepEqual(await page.evaluate(() => opened), [url]);
     assert.deepEqual(await page.evaluate(() => sent), []);
+    await page.mouse.click(linkX, y, {button: 'middle'});
+    assert.deepEqual(await page.evaluate(() => opened), [url, url]);
+    assert.deepEqual(await page.evaluate(() => sent), []);
     await page.keyboard.down('Alt');
     await page.mouse.click(linkX, y);
     await page.keyboard.up('Alt');
     assert.equal(await page.evaluate(() => sent.filter(v => v.startsWith('\x1b[<')).length), 2);
-    assert.deepEqual(await page.evaluate(() => opened), [url]);
-
+    await page.mouse.click(rect.x + cell, y, {button: 'middle'});
+    assert.equal(await page.evaluate(() => sent.filter(v => v.startsWith('\x1b[<')).length), 4);
+    assert.deepEqual(await page.evaluate(() => opened), [url, url]);
 }
 
 (async () => {

@@ -1287,6 +1287,28 @@ function initTerminal(host, session) {
         }
     });
 
+    // Reserve middle-click only on links. Cancel the press before xterm
+    // reports it to tmux or the browser starts autoscroll/primary paste.
+    let middleLink = null;
+    container.addEventListener("mousedown", function (e) {
+        if (e.button !== 1) return;
+        middleLink = e.altKey ? null : hoveredLink;
+        if (!middleLink) return;
+        e.preventDefault();
+        e.stopPropagation();
+    }, true);
+    document.addEventListener("mouseup", function (e) {
+        if (e.button !== 1 || !middleLink) return;
+        const url = middleLink;
+        middleLink = null;
+        e.preventDefault();
+        e.stopPropagation();
+        if (container.contains(e.target) && hoveredLink === url) openLocalLink(url);
+    }, true);
+    container.addEventListener("auxclick", function (e) {
+        if (e.button === 1 && hoveredLink && !e.altKey) e.preventDefault();
+    }, true);
+
     // Keep desktop left gestures on the client. xterm's built-in selection
     // handles cell widths, wrapping, and double/triple clicks. With mouse
     // reporting active it requires Shift (Option on macOS) on mousedown.
