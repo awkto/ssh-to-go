@@ -3,6 +3,7 @@ package relay
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -404,24 +405,33 @@ func tmuxQuote(s string) string {
 // asked for them, so an app like Claude Code sees one paste — which is
 // what makes it treat a pasted image path as an attached image.
 //
-// The text travels inside a control-mode command line, so it is limited
-// to one line: control characters are dropped (a newline would end the
-// command), and \ " $ are escaped for tmux's double-quoted strings.
+// Use an unguessable buffer per paste, even when two clients attach to
+// the same tmux server. Escape line breaks inside the control command.
+// paste-buffer translates LF to CR and preserves tabs.
 func pasteCmds(target, text string) []string {
+	var id [16]byte
+	rand.Read(id[:])
+	buf := fmt.Sprintf("ssh-to-go-paste-%x", id)
 	var b strings.Builder
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	for _, r := range text {
 		switch {
+		case r == '\n':
+			b.WriteString(`\012`)
+		case r == '\t':
+			b.WriteString(`\011`)
 		case r < 0x20 || r == 0x7f:
 			continue
 		case r == '\\' || r == '"' || r == '$':
 			b.WriteByte('\\')
+			b.WriteRune(r)
+		default:
+			b.WriteRune(r)
 		}
-		b.WriteRune(r)
 	}
 	if b.Len() == 0 {
 		return nil
 	}
-	const buf = "ssh-to-go-paste"
 	return []string{
 		fmt.Sprintf(`set-buffer -b %s -- "%s"`, buf, b.String()),
 		fmt.Sprintf("paste-buffer -p -d -b %s -t %s", buf, target),

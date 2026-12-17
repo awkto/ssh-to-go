@@ -730,7 +730,7 @@ function initTerminal(host, session) {
             if (data.length === 0) return;
             ignoreOutputFor(ECHO_MS);
             if (ws.readyState === WebSocket.OPEN) {
-                // Keep large pastes below the relay’s 64 KiB frame limit.
+                // Keep binary input frames small.
                 const bytes = new TextEncoder().encode(data);
                 for (let i = 0; i < bytes.length; i += 32768) {
                     ws.send(bytes.subarray(i, i + 32768));
@@ -1456,7 +1456,18 @@ function initTerminal(host, session) {
 
     function sendText(text) {
         if (text && activeWs && activeWs.readyState === WebSocket.OPEN) {
-            term.paste(text);
+            if (relayMode !== "control") {
+                term.paste(text);
+                return;
+            }
+            // On reconnect xterm may never have seen DECSET 2004. Let
+            // tmux consult the live pane before adding bracket markers.
+            const msg = JSON.stringify({type: "paste", data: text});
+            if (new TextEncoder().encode(msg).length > 8 * 1024 * 1024) {
+                showPasteStatus("Paste exceeds the 8 MiB encoded limit", 4000);
+                return;
+            }
+            activeWs.send(msg);
         }
     }
 
@@ -1570,7 +1581,14 @@ function initTerminal(host, session) {
             else sendBytes([0x16]);
             return;
         }
-        if (!imgs.length) return;
+        if (!imgs.length) {
+            if (relayMode === "control" && cd) {
+                e.preventDefault();
+                e.stopPropagation();
+                sendText(cd.getData("text/plain"));
+            }
+            return;
+        }
         e.preventDefault();
         e.stopPropagation();
         pasteImage(imgs[0]);

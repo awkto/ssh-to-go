@@ -28,10 +28,11 @@ func TestPasteCmdsRoundTrip(t *testing.T) {
 	defer tm("kill-server")
 
 	cases := map[string]string{
+		"a\r\n\t🌏": "a\n\t🌏",
 		"/home/u/.ssh-to-go/paste/20261012-001128-213eff.png ":       "/home/u/.ssh-to-go/paste/20261012-001128-213eff.png ",
 		`quote " back \ dollar $HOME tilde ~ hash #{pane_id} ; semi`: `quote " back \ dollar $HOME tilde ~ hash #{pane_id} ; semi`,
 		"single ' quote, café":                                       "single ' quote, café",
-		"line1\nline2\r\x1b[31m":                                     "line1line2[31m", // control chars dropped
+		"line1\nline2\r\x1b[31m":                                     "line1\nline2\n[31m",
 	}
 	for in, want := range cases {
 		cmds := pasteCmds("t", in)
@@ -45,7 +46,11 @@ func TestPasteCmdsRoundTrip(t *testing.T) {
 		if out, err := tm("source-file", f); err != nil {
 			t.Fatalf("%q: set-buffer failed: %v %s", in, err, out)
 		}
-		got, err := tm("show-buffer", "-b", "ssh-to-go-paste")
+		buf := strings.Fields(cmds[0])[2]
+		if buf == strings.Fields(pasteCmds("t", in)[0])[2] {
+			t.Fatal("reused paste buffer")
+		}
+		got, err := tm("show-buffer", "-b", buf)
 		if err != nil {
 			t.Fatalf("%q: show-buffer: %v %s", in, err, got)
 		}
@@ -54,7 +59,7 @@ func TestPasteCmdsRoundTrip(t *testing.T) {
 		}
 	}
 
-	if cmds := pasteCmds("t", "\r\n"); cmds != nil {
+	if cmds := pasteCmds("t", "\x00\x1b"); cmds != nil {
 		t.Errorf("text with nothing printable should produce no commands, got %q", cmds)
 	}
 }

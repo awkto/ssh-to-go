@@ -30,6 +30,7 @@ async function run(page) {
             }
             send(bytes) {
                 if (bytes instanceof Uint8Array) sent.push(new TextDecoder().decode(bytes));
+                else if (JSON.parse(bytes).type === "paste") sent.push(JSON.parse(bytes));
             }
         };
         window.opened = [];
@@ -52,6 +53,17 @@ async function run(page) {
     await page.mouse.wheel({deltaY: -120});
     await page.waitForFunction(() => !document.querySelector('.xterm-rows').textContent.includes('last line'), {timeout: 2000});
     assert.deepEqual(await page.evaluate(() => sent), []);
+    await page.evaluate(() => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', 'one\n\ttwo 🌏');
+        document.querySelector('.xterm-helper-textarea').dispatchEvent(
+            new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
+        document.querySelector('#paste-btn').click();
+    });
+    await page.waitForFunction(() => sent.length === 2, {timeout: 2000});
+    assert.deepEqual(await page.evaluate(() => sent), [
+        {type: 'paste', data: 'one\n\ttwo 🌏'}, {type: 'paste', data: 'one\ntwo'}
+    ]);
     await page.goto('https://test.invalid/terminal/example/test?mode=native');
     await page.waitForSelector('#ws-status.connected');
     assert.match(await page.evaluate(() => socket.url), /mode=native&cols=\d+&rows=\d+/);

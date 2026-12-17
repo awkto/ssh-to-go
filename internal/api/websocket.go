@@ -34,8 +34,8 @@ func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.CloseNow()
 
-	// Increase read limit for terminal data
-	ws.SetReadLimit(64 * 1024)
+	// Allow one bounded JSON text paste, including escaped characters.
+	ws.SetReadLimit(8 << 20)
 
 	mouse := r.URL.Query().Get("mouse")
 	mode := r.URL.Query().Get("mode")
