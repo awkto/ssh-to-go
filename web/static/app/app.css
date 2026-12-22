@@ -550,11 +550,15 @@ a { color: inherit; text-decoration: none; }
 .tbl-fixed .col-h3  { width: 96px; }  /* Host */
 .tbl-fixed .col-h2  { width: 66px; }  /* Clients */
 .tbl-fixed .col-h4  { width: 62px; }  /* Up */
-.tbl-fixed th:last-child { width: 148px; } /* Actions — fits 4 icon btns / Recreate+Forget */
+.tbl-fixed th:last-child { width: 184px; } /* Actions — 5 icon btns (5×28 + 4×4 gap) + 2×14 padding.
+   The cell clips on the LEFT (flex-end), so too narrow hides the star: widen when adding a button. */
 @container (max-width: 520px) {
   .tbl-fixed .col-act { width: 92px; }
   .tbl-fixed .act-age { display: none; } /* state word only on phones */
-  .tbl-fixed th:last-child { width: 128px; }
+  .tbl-fixed th:last-child { width: 140px; } /* 5×24, no gap, + 2×10 padding */
+  .tbl-fixed .actions-cell { gap: 0; }
+  .tbl-fixed .actions-cell .action-btn.icon { width: 24px; }
+  .tbl-fixed .cell-session { gap: 6px; }
   /* Reclaim horizontal space for the title on phones: tighter cell padding and
      drop the hover-only rename affordance (unreachable on touch anyway). */
   .tbl-fixed td, .tbl-fixed th { padding-left: 10px; padding-right: 10px; }
@@ -1491,13 +1495,15 @@ a { color: inherit; text-decoration: none; }
   .ns-grid { grid-template-columns: minmax(0, 1fr); row-gap: 12px; }
 }
 
-/* Filter bar */
+/* Filter bar. Wraps at any width: with the sidebar open or the browser zoomed
+   in, one line doesn't fit well above phone sizes, and overflowing it makes
+   the whole page scroll sideways. */
 .filter-bar {
-  display: flex; align-items: center; gap: 10px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
   margin-bottom: 14px;
 }
 .filter-bar .search-sm {
-  flex: 1; max-width: 280px;
+  flex: 1 1 160px; min-width: 0; max-width: 280px;
   background: var(--bg-elev);
   border: 1px solid var(--hairline);
   border-radius: 7px;
@@ -1505,12 +1511,11 @@ a { color: inherit; text-decoration: none; }
   display: flex; align-items: center; gap: 7px;
 }
 .filter-bar .search-sm input {
-  flex: 1; border: 0; outline: 0; background: none; font-size: 13px;
+  flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 13px;
 }
 /* Phones: the segment buttons alone fill the row, which pushed search, Tags
-   and Sort off-screen. Wrap them onto a second line instead. */
+   and Sort off-screen. Give search its own full line. */
 @media (max-width: 640px) {
-  .filter-bar { flex-wrap: wrap; }
   .filter-bar .seg { max-width: 100%; overflow-x: auto; }
   .filter-bar .search-sm { min-width: 0; flex-basis: 100%; max-width: none; }
 }
