@@ -77,6 +77,7 @@ func NewRouter(rc RouterConfig) http.Handler {
 	mux.HandleFunc("DELETE /api/hosts/{host}", handlers.DeleteHost)
 	mux.HandleFunc("POST /api/hosts/{host}/sessions", handlers.CreateSession)
 	mux.HandleFunc("POST /api/hosts/{host}/scan", handlers.ScanHost)
+	mux.HandleFunc("GET /api/hosts/{host}/screens", handlers.Screens)
 	mux.HandleFunc("DELETE /api/hosts/{host}/sessions/{session}", handlers.KillSession)
 	mux.HandleFunc("PUT /api/hosts/{host}/sessions/{session}", handlers.RenameSession)
 	mux.HandleFunc("POST /api/hosts/{host}/sessions/{session}/recreate", handlers.RecreateSession)

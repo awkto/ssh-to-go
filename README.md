@@ -158,6 +158,13 @@ sessions) after its last session drops it, until it is deleted. MCP tools: `list
 `get_session_tags`, `tag_session`, `untag_session`, `create_tag`, `update_tag`,
 `delete_tag`, plus a `tags` argument on `create_session`.
 
+### Session screens
+
+`GET /api/hosts/{host}/screens?session=a&session=b&lines=12` returns the last lines of what
+each named session is showing, as plain text: `{"screens": {"a": "…", "b": "…"}}`. Up to 40
+sessions per call, over one SSH connection; names that don't exist are left out. The Android
+app's thumbnail view uses it.
+
 ### CLI Client (`stogo`)
 
 A small native client for Linux/macOS that talks to the same API as the dashboard:
