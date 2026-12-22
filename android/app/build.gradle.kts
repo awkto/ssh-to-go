@@ -13,8 +13,8 @@ android {
         applicationId = "io.sshtogo.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 28
-        versionName = project.findProperty("versionName")?.toString() ?: "0.9.0"
+        versionCode = 29
+        versionName = project.findProperty("versionName")?.toString() ?: "0.11.0"
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -109,4 +109,5 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }

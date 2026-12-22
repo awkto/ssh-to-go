@@ -2,6 +2,8 @@ package io.sshtogo.android.net
 
 import io.sshtogo.android.data.ServerProfile
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -16,6 +18,27 @@ import java.util.concurrent.TimeUnit
  */
 object SshToGoClient {
 
+    /**
+     * What to show for a failed call. The server explains failures in the
+     * body ("session x is already running on y"); Retrofit's own message
+     * is only "HTTP 409".
+     */
+    fun errorMessage(t: Throwable): String {
+        val http = t as? retrofit2.HttpException ?: return when (t) {
+            is java.net.ConnectException, is java.net.UnknownHostException, is java.net.NoRouteToHostException,
+            is java.net.SocketException, is java.io.EOFException -> "can't reach the server"
+            is java.net.SocketTimeoutException -> "the server didn't answer in time"
+            // OkHttp reports a connection dropped mid-answer as a bare IOException.
+            else -> if (t.message.orEmpty().startsWith("unexpected end of stream")) "can't reach the server"
+            else t.message ?: t.javaClass.simpleName
+        }
+        val body = runCatching { http.response()?.errorBody()?.string() }.getOrNull()?.trim().orEmpty()
+        val text = runCatching {
+            json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content
+        }.getOrNull() ?: body
+        return if (text.isEmpty() || text.startsWith("<")) "Server error ${http.code()}" else text.take(300)
+    }
+
     private val json = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true
@@ -26,7 +49,13 @@ object SshToGoClient {
         level = HttpLoggingInterceptor.Level.BASIC
     }
 
-    fun forProfile(profile: ServerProfile): SshToGoApi {
+    private val clients = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, SshToGoApi>()
+
+    /** One client per server and token: the lists poll, and each OkHttpClient owns a connection pool. */
+    fun forProfile(profile: ServerProfile): SshToGoApi =
+        clients.getOrPut(profile.baseUrl to profile.token) { build(profile) }
+
+    private fun build(profile: ServerProfile): SshToGoApi {
         val ok = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)

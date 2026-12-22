@@ -1,6 +1,13 @@
 # ssh-to-go Android
 
-Native Android client for [ssh-to-go](../README.md). Phase 2 (this commit): tap a session on the dashboard to open a terminal backed by the existing `/ws/{host}/{session}` relay (`?mouse=off` so swipes don't trip tmux copy-mode). Scrolling is the vanilla Termux baseline — smooth scroll lands in Phase 3.
+Native Android client for [ssh-to-go](../README.md).
+
+- **Sessions**: grouped by state (needs you, working, idle, offloaded), as a list or as thumbnails of their screens, with search, filters, sorting and favourites. Hold a session, or tap ⋮, for rename, tags, duplicate, offload, kill and more.
+- **Terminal**: swipe sideways between open sessions; pull the top bar down for the list of open ones. Has a key bar for Esc, Ctrl, arrows and paste.
+- **New session**: presets for Claude, OpenCode and Codex. Starts on the default host from Settings, else on the one last used.
+- **Hosts** and **Settings**, including several servers.
+
+Thumbnails need server v1.43 or later. Everything else works with older servers.
 
 ## Why a native app
 
@@ -35,13 +42,11 @@ If you have Android Studio, just open the `android/` folder.
 
 CI uses `gradle/actions/setup-gradle` so no wrapper jar is required in the repo.
 
-## Phases
+## Code layout
 
-- **Phase 1**: Gradle scaffold, login, server profile storage, dashboard list.
-- **Phase 2** (current): tap-to-open terminal screen. Termux's terminal-emulator + terminal-view are vendored under `libraries/` with the local-PTY/JNI plumbing stripped out; I/O goes through ssh-to-go's WebSocket relay instead.
-- **Phase 3**: smooth-scroll + IME accessory bar in the terminal-view fork — the make-or-break for the Termux-emulator route.
-- **Phase 4**: multi-tab, kill/rename/handoff parity with the web dashboard.
-- **Phase 5**: CI release polish.
+- `ui/home`: the three tabs and their sheets. `SessionList.kt` and `Agents.kt` hold the logic without UI and are covered by `gradle :app:testDebugUnitTest`.
+- `terminal`: the terminal screen, key bar and the WebSocket session.
+- `net`, `data`: the API and what the app remembers.
 
 ## Third-party code
 

@@ -139,7 +139,7 @@ fun AddServerScreen(
                                     onAdded(saved)
                                 }
                             } catch (t: Throwable) {
-                                error = t.message ?: "Failed to reach server"
+                                error = SshToGoClient.errorMessage(t)
                             } finally {
                                 busy = false
                             }

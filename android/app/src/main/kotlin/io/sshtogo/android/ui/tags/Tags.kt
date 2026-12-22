@@ -3,7 +3,6 @@ package io.sshtogo.android.ui.tags
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +20,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -47,11 +45,8 @@ import kotlin.math.sin
 /**
  * Session tags, mirroring the web Sessions page: free-form labels stored in
  * each session's icon entry, a shared colour per tag (an OKLCH hue from
- * /api/tag-colors), and an "all / one tag / untagged" filter.
+ * /api/tag-colors).
  */
-
-/** Filter sentinel for "sessions with no tags"; a real tag never starts with ':'. */
-const val UNTAGGED = ":untagged"
 
 /** Swatches for tag colours. Mirrors keystore.TagHues on the server. */
 val TAG_HUES = listOf(25, 55, 75, 95, 125, 150, 180, 210, 245, 275, 305, 345)
@@ -104,16 +99,15 @@ fun tagDotColor(hue: Int): Color = oklch(0.7, 0.14, hue)
 @Composable
 private fun isDark(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
+/** Tag colour that stays readable as text on the current theme. */
 @Composable
-fun TagDot(hue: Int, size: Int = 8) {
-    Box(Modifier.size(size.dp).clip(CircleShape).background(tagDotColor(hue)))
-}
+fun tagTextColor(hue: Int): Color = if (isDark()) oklch(0.78, 0.12, hue) else oklch(0.45, 0.14, hue)
 
 /** Small pill showing a tag in its colour. */
 @Composable
 fun TagChip(tag: String, hue: Int, modifier: Modifier = Modifier) {
     val dark = isDark()
-    val fg = if (dark) oklch(0.78, 0.12, hue) else oklch(0.45, 0.14, hue)
+    val fg = tagTextColor(hue)
     val bg = oklch(0.65, 0.12, hue, alpha = if (dark) 0.18f else 0.16f)
     Text(
         tag,
@@ -126,48 +120,6 @@ fun TagChip(tag: String, hue: Int, modifier: Modifier = Modifier) {
             .background(bg)
             .padding(horizontal = 7.dp, vertical = 1.dp),
     )
-}
-
-@Composable
-fun TagChips(tags: List<String>, colors: Map<String, Int>, modifier: Modifier = Modifier) {
-    if (tags.isEmpty()) return
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        tags.forEach { TagChip(it, tagHue(it, colors)) }
-    }
-}
-
-/**
- * Horizontal row of filter chips: All, each tag (with its count), Untagged.
- * [selected] is "" for all, [UNTAGGED], or a tag.
- */
-@Composable
-fun TagFilterRow(
-    counts: List<Pair<String, Int>>,
-    untaggedCount: Int,
-    colors: Map<String, Int>,
-    selected: String,
-    onSelect: (String) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FilterChip(selected = selected.isEmpty(), onClick = { onSelect("") }, label = { Text("All") })
-        counts.forEach { (tag, n) ->
-            FilterChip(
-                selected = selected == tag,
-                onClick = { onSelect(if (selected == tag) "" else tag) },
-                leadingIcon = { TagDot(tagHue(tag, colors)) },
-                label = { Text("$tag  $n") },
-            )
-        }
-        FilterChip(
-            selected = selected == UNTAGGED,
-            onClick = { onSelect(if (selected == UNTAGGED) "" else UNTAGGED) },
-            label = { Text("Untagged  $untaggedCount") },
-        )
-    }
 }
 
 /**

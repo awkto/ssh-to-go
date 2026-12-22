@@ -4,10 +4,12 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 @Serializable
 data class MeResponse(
@@ -18,7 +20,7 @@ data class MeResponse(
 
 /**
  * Subset of the ssh-to-go HTTP API that the Android app calls. Mirrors the routes in
- * internal/api/router.go. Phase 1 only needs read endpoints.
+ * internal/api/router.go.
  *
  * Authentication is via a bearer API token created in the web UI under
  * Settings → API tokens. The app pastes the token into the Add Server screen and
@@ -61,10 +63,74 @@ interface SshToGoApi {
     @GET("api/recent-commands")
     suspend fun recentCommands(): List<RecentCommand>
 
-    // Server settings. Only the fields the app uses are modelled; the JSON
-    // decoder ignores the rest.
+    // Kill a session. Also forgets it, so it can't be resumed.
+    @DELETE("api/hosts/{host}/sessions/{session}")
+    suspend fun killSession(@Path("host") host: String, @Path("session") session: String)
+
+    // Stop a session but remember its directory and command for recreateSession.
+    @POST("api/hosts/{host}/sessions/{session}/offload")
+    suspend fun offloadSession(@Path("host") host: String, @Path("session") session: String)
+
+    // Drop an offloaded session's record.
+    @POST("api/hosts/{host}/sessions/{session}/forget")
+    suspend fun forgetSession(@Path("host") host: String, @Path("session") session: String)
+
+    // new_name comes back sanitized; 409 if it is taken.
+    @PUT("api/hosts/{host}/sessions/{session}")
+    suspend fun renameSession(
+        @Path("host") host: String,
+        @Path("session") session: String,
+        @Body req: RenameSessionRequest,
+    ): RenameSessionResponse
+
+    @POST("api/hosts/{host}/sessions/{session}/duplicate")
+    suspend fun duplicateSession(
+        @Path("host") host: String,
+        @Path("session") session: String,
+    ): CreateSessionResponse
+
+    // The ssh command that attaches to the session from any terminal.
+    @GET("api/hosts/{host}/sessions/{session}/handoff")
+    suspend fun handoff(@Path("host") host: String, @Path("session") session: String): HandoffResponse
+
+    // Detach every client except excludeTty (ours, when a terminal is open).
+    @POST("api/hosts/{host}/sessions/{session}/detach-clients")
+    suspend fun detachClients(
+        @Path("host") host: String,
+        @Path("session") session: String,
+        @Body req: DetachClientsRequest,
+    ): DetachClientsResponse
+
+    // The last lines each named session is showing, as plain text. Needs
+    // server v1.43; sessions that no longer exist are left out.
+    @GET("api/hosts/{host}/screens")
+    suspend fun screens(
+        @Path("host") host: String,
+        @Query("session") sessions: List<String>,
+        @Query("lines") lines: Int,
+    ): ScreensResponse
+
+    @POST("api/hosts")
+    suspend fun addHost(@Body req: HostRequest)
+
+    // Replaces every field except the name, so send back what isn't edited.
+    @PUT("api/hosts/{host}")
+    suspend fun updateHost(@Path("host") host: String, @Body req: HostRequest)
+
+    @DELETE("api/hosts/{host}")
+    suspend fun deleteHost(@Path("host") host: String)
+
+    // Poll one host now instead of waiting for the next round.
+    @POST("api/hosts/{host}/scan")
+    suspend fun scanHost(@Path("host") host: String)
+
+    // Server settings as raw JSON: the PUT replaces all of them, so a change
+    // sends back every field, including ones the app doesn't know.
     @GET("api/settings")
-    suspend fun settings(): ServerSettings
+    suspend fun settings(): JsonObject
+
+    @PUT("api/settings")
+    suspend fun updateSettings(@Body settings: JsonObject): JsonObject
 
     // Per-session preferences keyed "host:session" (icon, colour, star,
     // theme, keep_awake, last_accessed, tags). Kept as raw JSON objects so
@@ -95,6 +161,36 @@ interface SshToGoApi {
 @Serializable
 data class TagColorRequest(val hue: Int)
 
+@Serializable
+data class RenameSessionRequest(@SerialName("new_name") val newName: String)
+
+@Serializable
+data class RenameSessionResponse(@SerialName("new_name") val newName: String = "")
+
+@Serializable
+data class HandoffResponse(val command: String = "")
+
+@Serializable
+data class DetachClientsRequest(@SerialName("exclude_tty") val excludeTty: String)
+
+@Serializable
+data class DetachClientsResponse(val detached: Int = 0)
+
+@Serializable
+data class ScreensResponse(val screens: Map<String, String>)
+
+@Serializable
+data class HostRequest(
+    val name: String,
+    val address: String,
+    val port: Int,
+    val user: String,
+    @SerialName("key_name") val keyName: String,
+    val os: String,
+    val icon: String,
+    @SerialName("icon_color") val iconColor: String,
+)
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Wire format mirrors the Go shapes in internal/hub/hub.go and the
 // hostResponse wrapper in internal/api/handlers.go (which embeds HostState
@@ -107,6 +203,7 @@ data class HostConfig(
     val address: String = "",
     val port: Int = 22,
     val user: String = "",
+    @SerialName("key_name") val keyName: String = "",
     val os: String = "",
     val icon: String = "",
     @SerialName("icon_color") val iconColor: String = "",
@@ -151,6 +248,10 @@ data class TmuxSession(
     val activity: String = "",
     val attached: Boolean = false,
     @SerialName("attached_clients") val attachedClients: Int = 0,
+    // When a pane last printed something, and working / waiting / idle.
+    // Both empty when the server or host doesn't report them.
+    @SerialName("last_output") val lastOutput: String = "",
+    val state: String = "",
 )
 
 @Serializable
@@ -192,14 +293,6 @@ data class RecentCommand(
     val count: Int = 0,
 )
 
-// Subset of the server settings the app reads; unknown fields are ignored.
-@Serializable
-data class ServerSettings(
-    // Prefill for the New Session working-directory field (server default
-    // is "~/sessions/"). Used only when the app has no persisted last value.
-    @SerialName("new_session_dir") val newSessionDir: String = "",
-)
-
 @Serializable
 data class MissingSession(
     val host: String,
@@ -221,36 +314,14 @@ data class HostSessionEntry(
     val session: TmuxSession,
 )
 
-// UI-friendly flattened view used by DashboardScreen.
-data class HostSession(
-    val host: String,
-    val name: String,
-    val attached: Boolean,
-    val attachedClients: Int,
-    val windows: Int,
-    // Epoch millis of last activity (or created as fallback); 0 if unknown.
-    // Used to sort sessions most-recently-used first.
-    val activityEpochMs: Long,
-    // Free-form labels (work, personal, …) from the session's icon entry.
-    val tags: List<String> = emptyList(),
-)
-
-fun HostSessionEntry.toHostSession(): HostSession = HostSession(
-    host = hostName,
-    name = session.name,
-    attached = session.attached,
-    attachedClients = session.attachedClients,
-    windows = session.windows,
-    activityEpochMs = parseEpochMs(session.activity).takeIf { it > 0 }
-        ?: parseEpochMs(session.created),
-)
-
 /**
  * Parse an RFC3339 timestamp to epoch millis, or 0 if blank/unparseable.
  * Uses OffsetDateTime, not Instant.parse: the Go server emits the zone-offset
  * form ("...+10:00") for non-UTC hosts, which Instant.parse rejects — that
  * would silently zero every timestamp and disable the most-recently-used sort.
+ * Go's zero time (year 1) also counts as unknown.
  */
-private fun parseEpochMs(s: String): Long =
+fun parseEpochMs(s: String): Long =
     if (s.isBlank()) 0L
-    else runCatching { java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli() }.getOrDefault(0L)
+    else runCatching { java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli() }
+        .getOrDefault(0L).coerceAtLeast(0L)
