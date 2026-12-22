@@ -48,6 +48,8 @@ const Settings = ({ store }) => {
     }
   };
 
+  // Option values must match what keystore.SettingsManager.Update accepts:
+  // it rejects the whole save otherwise.
   return (
     <div>
       <div className="page-head">
@@ -68,6 +70,20 @@ const Settings = ({ store }) => {
               </div>
               <div>
                 <input className="input mono" value={draft.default_username || ''} onChange={e => set({default_username: e.target.value})} placeholder="altanc" />
+              </div>
+            </div>
+            <div className="setting-row">
+              <div className="setting-label">
+                <h4>Default host</h4>
+                <p>The host the New Session form starts on, on the web and in the app. Also used for one-off commands sent through the API without a host.</p>
+              </div>
+              <div>
+                <select className="select" value={draft.default_host || ''} onChange={e => set({default_host: e.target.value})}>
+                  <option value="">Most recently used</option>
+                  {draft.default_host && !store.hosts.some(h => h.id === draft.default_host) &&
+                    <option value={draft.default_host}>{draft.default_host} (removed)</option>}
+                  {store.hosts.map(h => <option key={h.id} value={h.id}>{h.id}</option>)}
+                </select>
               </div>
             </div>
             <div className="setting-row">
@@ -130,8 +146,8 @@ const Settings = ({ store }) => {
               <div>
                 <select className="select" value={draft.tmux_window_size || 'latest'} onChange={e => set({tmux_window_size: e.target.value})}>
                   <option value="latest">Latest resize</option>
-                  <option value="aggressive">Aggressive (smallest)</option>
-                  <option value="manual">Manual</option>
+                  <option value="smallest">Smallest client</option>
+                  <option value="largest">Largest client</option>
                 </select>
               </div>
             </div>
@@ -141,10 +157,11 @@ const Settings = ({ store }) => {
                 <p>How the browser tab title appears for terminal sessions.</p>
               </div>
               <div>
-                <select className="select" value={draft.tab_title_format || 'session'} onChange={e => set({tab_title_format: e.target.value})}>
-                  <option value="session">session only</option>
-                  <option value="session_at_host">session @ host</option>
-                  <option value="host">host only</option>
+                <select className="select" value={draft.tab_title_format || 'host-session'} onChange={e => set({tab_title_format: e.target.value})}>
+                  <option value="host-session">host / session</option>
+                  <option value="session-host">session / host</option>
+                  <option value="session-only">session only</option>
+                  <option value="host-only">host only</option>
                 </select>
               </div>
             </div>

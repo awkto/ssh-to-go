@@ -4,7 +4,8 @@ const Sidebar = ({
   openPalette,
   sessionCount,
   hostCount,
-  activeCount,
+  waitingCount,
+  workingCount,
   favCount,
   version,
   open
@@ -51,10 +52,15 @@ const Sidebar = ({
     onClick: openPalette,
     badge: "\u2318K"
   }), React.createElement(NavItem, {
-    icon: IconCheck,
-    label: "Active sessions",
-    onClick: () => setView('sessions', 'active'),
-    badge: activeCount
+    icon: IconClock,
+    label: "Waiting",
+    onClick: () => setView('sessions', 'waiting'),
+    badge: waitingCount
+  }), React.createElement(NavItem, {
+    icon: IconActivity,
+    label: "Working",
+    onClick: () => setView('sessions', 'working'),
+    badge: workingCount
   }), React.createElement(NavItem, {
     icon: IconStar,
     label: "Favorites",
@@ -172,7 +178,7 @@ const Topbar = ({
     className: "icon-btn",
     onClick: openTweaks,
     title: "Tweaks"
-  }, React.createElement(IconActivity, {
+  }, React.createElement(IconSliders, {
     size: 15
   })), React.createElement("button", {
     className: "icon-btn",
@@ -192,7 +198,7 @@ const Topbar = ({
         method: 'POST'
       }).then(() => location.href = '/login');
     }
-  }, React.createElement(IconExternalLink, {
+  }, React.createElement(IconLogout, {
     size: 15
   })), React.createElement("div", {
     style: {

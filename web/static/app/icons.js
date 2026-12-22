@@ -248,6 +248,45 @@ const IconExternalLink = p => ic(React.createElement(React.Fragment, null, React
   x2: "21",
   y2: "3"
 })), p);
+const IconLogout = p => ic(React.createElement(React.Fragment, null, React.createElement("path", {
+  d: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"
+}), React.createElement("polyline", {
+  points: "16 17 21 12 16 7"
+}), React.createElement("line", {
+  x1: "21",
+  y1: "12",
+  x2: "9",
+  y2: "12"
+})), p);
+const IconSliders = p => ic(React.createElement(React.Fragment, null, React.createElement("line", {
+  x1: "4",
+  y1: "7",
+  x2: "13",
+  y2: "7"
+}), React.createElement("line", {
+  x1: "19",
+  y1: "7",
+  x2: "20",
+  y2: "7"
+}), React.createElement("circle", {
+  cx: "16",
+  cy: "7",
+  r: "2.5"
+}), React.createElement("line", {
+  x1: "4",
+  y1: "17",
+  x2: "5",
+  y2: "17"
+}), React.createElement("line", {
+  x1: "11",
+  y1: "17",
+  x2: "20",
+  y2: "17"
+}), React.createElement("circle", {
+  cx: "8",
+  cy: "17",
+  r: "2.5"
+})), p);
 const IconCpu = p => ic(React.createElement(React.Fragment, null, React.createElement("rect", {
   x: "4",
   y: "4",
@@ -526,6 +565,8 @@ Object.assign(window, {
   IconExternalLink,
   IconCpu,
   IconActivity,
+  IconLogout,
+  IconSliders,
   IconUsers,
   IconQr,
   IconTag,

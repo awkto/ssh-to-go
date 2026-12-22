@@ -9,14 +9,17 @@ const Dashboard = ({
   const KEYPAIRS = store.keypairs;
   const openCount = SESSIONS.filter(s => s.status !== 'offloaded').length;
   const offloadedCount = SESSIONS.length - openCount;
-  const activeCount = SESSIONS.filter(s => s.activity === 'active').length;
+  const workingCount = SESSIONS.filter(s => s.state === 'working').length;
+  const waitingCount = SESSIONS.filter(s => s.state === 'waiting').length;
+  const onlineCount = HOSTS.filter(h => h.status === 'online').length;
+  const offlineCount = HOSTS.length - onlineCount;
   const attached = SESSIONS.filter(s => s.clients > 0).length;
   const totalHostLoad = HOSTS.length ? HOSTS.reduce((sum, h) => sum.map((v, i) => v + (h.load[i] || 0)), Array(20).fill(0)).map(v => v / HOSTS.length) : Array(20).fill(0);
   return React.createElement("div", null, React.createElement("div", {
     className: "page-head"
   }, React.createElement("div", {
     className: "page-title-block"
-  }, React.createElement("h1", null, "Dashboard"), React.createElement("p", null, HOSTS.length, " hosts online \xB7 ", openCount, " sessions open \xB7 ", activeCount, " active \xB7 ", attached, " with clients attached")), React.createElement("div", {
+  }, React.createElement("h1", null, "Dashboard"), React.createElement("p", null, onlineCount, " of ", HOSTS.length, " hosts online \xB7 ", openCount, " sessions open \xB7 ", waitingCount, " waiting \xB7 ", attached, " with clients attached")), React.createElement("div", {
     className: "page-actions"
   }, React.createElement(Button, {
     variant: "secondary",
@@ -34,7 +37,7 @@ const Dashboard = ({
     label: "Hosts",
     value: HOSTS.length,
     sub: React.createElement(React.Fragment, null, React.createElement("span", {
-      className: "dot ok",
+      className: `dot ${offlineCount ? 'err' : 'ok'}`,
       style: {
         width: 6,
         height: 6,
@@ -42,7 +45,7 @@ const Dashboard = ({
         display: 'inline-block',
         marginRight: 5
       }
-    }), "All online"),
+    }), offlineCount ? `${offlineCount} offline` : 'All online'),
     delta: null,
     spark: React.createElement(Sparkline, {
       data: totalHostLoad,
@@ -59,7 +62,7 @@ const Dashboard = ({
         marginLeft: 6
       }
     }, "of ", SESSIONS.length)),
-    sub: React.createElement("span", null, activeCount, " active \xB7 ", openCount - activeCount, " idle", offloadedCount > 0 && React.createElement(React.Fragment, null, " \xB7 ", offloadedCount, " offloaded")),
+    sub: React.createElement("span", null, workingCount, " working \xB7 ", waitingCount, " waiting", offloadedCount > 0 && React.createElement(React.Fragment, null, " \xB7 ", offloadedCount, " offloaded")),
     delta: null
   }), React.createElement(StatCard, {
     label: "Attached clients",
@@ -111,10 +114,15 @@ const Dashboard = ({
     className: "count"
   }, openCount)), React.createElement("button", {
     className: "seg-btn",
-    onClick: () => setView('sessions', 'active')
-  }, "Active ", React.createElement("span", {
+    onClick: () => setView('sessions', 'waiting')
+  }, "Waiting ", React.createElement("span", {
     className: "count"
-  }, activeCount)), React.createElement("button", {
+  }, waitingCount)), React.createElement("button", {
+    className: "seg-btn",
+    onClick: () => setView('sessions', 'working')
+  }, "Working ", React.createElement("span", {
+    className: "count"
+  }, workingCount)), React.createElement("button", {
     className: "seg-btn",
     onClick: () => setView('sessions', 'attached')
   }, "Attached ", React.createElement("span", {
@@ -196,23 +204,9 @@ const Dashboard = ({
   }), React.createElement(HostBar, {
     label: "MEM",
     value: h.mem
-  })))))), React.createElement("div", {
-    className: "panel"
-  }, React.createElement("div", {
-    className: "panel-head"
-  }, React.createElement("h2", null, "Activity"), React.createElement("span", {
-    className: "muted",
-    style: {
-      fontSize: 11.5
-    }
-  }, "coming soon")), React.createElement("div", {
-    style: {
-      padding: '28px 16px',
-      color: 'var(--fg-subtle)',
-      fontSize: 12.5,
-      textAlign: 'center'
-    }
-  }, "Live activity feed lands with backend event log (issue #20).")))));
+  })))))), store.settings.show_pub_key && React.createElement(PubKeyPanel, {
+    keypair: store.settings.default_keypair
+  }))));
 };
 const HostBar = ({
   label,
@@ -239,6 +233,54 @@ const HostBar = ({
       color: has ? 'var(--fg)' : 'var(--fg-faint)'
     }
   }, has ? `${Math.round(pct)}%` : '—'));
+};
+const PubKeyPanel = ({
+  keypair
+}) => {
+  const [key, setKey] = React.useState(null);
+  const [err, setErr] = React.useState('');
+  const [copied, setCopied] = React.useState(false);
+  React.useEffect(() => {
+    let live = true;
+    setErr('');
+    fetch('/api/pubkey').then(async r => {
+      if (!r.ok) throw new Error(await r.text());
+      return r.json();
+    }).then(k => {
+      if (live) setKey(k);
+    }).catch(e => {
+      if (live) setErr(e.message);
+    });
+    return () => {
+      live = false;
+    };
+  }, [keypair]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(key.public_key);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch (e) {
+      alert('copy failed: ' + e.message);
+    }
+  };
+  return React.createElement("div", {
+    className: "panel"
+  }, React.createElement("div", {
+    className: "panel-head"
+  }, React.createElement("h2", null, "Public key"), key && React.createElement(Button, {
+    variant: "secondary",
+    size: "sm",
+    icon: IconCopy,
+    onClick: copy
+  }, copied ? 'Copied' : 'Copy')), React.createElement("div", {
+    className: "panel-body mono",
+    style: {
+      fontSize: 11.5,
+      wordBreak: 'break-all',
+      color: 'var(--fg-muted)'
+    }
+  }, err || (key ? key.public_key : 'Loading…')));
 };
 const StatCard = ({
   label,
@@ -356,17 +398,9 @@ const SessionRow = ({
   session: s,
   onOpen
 }) => {
-  const [starred, setStarred] = React.useState(s.starred);
+  const [starred, toggleStar] = useSessionFlag(s, s.starred, 'starred');
   const [recreating, setRecreating] = React.useState(false);
   const [busy, setBusy] = React.useState(null);
-  const toggleStar = e => {
-    e.stopPropagation();
-    const next = !starred;
-    setStarred(next);
-    setSessionIconPatch(s.hostName, s.id, {
-      starred: next
-    });
-  };
   const onHandoff = async e => {
     e.stopPropagation();
     try {
@@ -507,26 +541,28 @@ const SessionRow = ({
     className: "muted num col-h4"
   }, s.uptime), React.createElement("td", null, React.createElement("div", {
     className: "actions-cell"
-  }, offloaded ? React.createElement(React.Fragment, null, React.createElement("button", {
+  }, offloaded ? React.createElement(React.Fragment, null, React.createElement(StarButton, {
+    starred: starred,
+    onClick: toggleStar,
+    disabled: recreating
+  }), React.createElement("button", {
     className: "action-btn primary",
     onClick: onRecreate,
     disabled: recreating,
     title: "Bring the tmux session back at its saved working directory and open it in a new tab"
   }, recreating ? 'Recreating…' : 'Recreate'), React.createElement("button", {
-    className: "action-btn",
+    className: "action-btn icon danger",
     onClick: onForget,
     disabled: recreating,
-    title: "Forget the saved working directory"
-  }, "Forget")) : React.createElement(React.Fragment, null, React.createElement("button", {
-    className: `action-btn icon star ${starred ? 'starred' : ''}`,
+    "data-tip": "Forget it: drop the saved working directory",
+    "aria-label": "Forget session"
+  }, React.createElement(IconClose, {
+    size: 14
+  }))) : React.createElement(React.Fragment, null, React.createElement(StarButton, {
+    starred: starred,
     onClick: toggleStar,
-    disabled: !!busy,
-    "data-tip": starred ? 'Remove from favorites' : 'Add to favorites',
-    "aria-label": starred ? 'Remove from favorites' : 'Add to favorites'
-  }, React.createElement(IconStar, {
-    size: 14,
-    fill: starred ? 'currentColor' : 'none'
-  })), React.createElement("button", {
+    disabled: !!busy
+  }), React.createElement("button", {
     className: "action-btn icon",
     onClick: onHandoff,
     disabled: !!busy,

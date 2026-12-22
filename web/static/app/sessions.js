@@ -37,7 +37,7 @@ const Sessions = ({
   const cmp = sortComparators[sortBy] || sortComparators.activity;
   const filtered = SESSIONS.filter(s => {
     if (filter === 'open' && s.status === 'offloaded') return false;
-    if (filter === 'active' && s.activity !== 'active') return false;
+    if ((filter === 'working' || filter === 'waiting') && s.state !== filter) return false;
     if (filter === 'attached' && !s.clients) return false;
     if (filter === 'favorites' && !s.starred) return false;
     if (tagFilter === UNTAGGED && s.tags.length) return false;
@@ -105,21 +105,26 @@ const Sessions = ({
   }, "Open ", React.createElement("span", {
     className: "count"
   }, SESSIONS.filter(s => s.status !== 'offloaded').length)), React.createElement("button", {
-    className: `seg-btn ${filter === 'active' ? 'active' : ''}`,
-    onClick: () => setFilter('active')
-  }, "Active ", React.createElement("span", {
-    className: "count"
-  }, SESSIONS.filter(s => s.activity === 'active').length)), React.createElement("button", {
-    className: `seg-btn ${filter === 'attached' ? 'active' : ''}`,
-    onClick: () => setFilter('attached')
-  }, "Attached ", React.createElement("span", {
-    className: "count"
-  }, SESSIONS.filter(s => s.clients > 0).length)), React.createElement("button", {
     className: `seg-btn ${filter === 'favorites' ? 'active' : ''}`,
     onClick: () => setFilter('favorites')
   }, "Favorites ", React.createElement("span", {
     className: "count"
-  }, SESSIONS.filter(s => s.starred).length))), React.createElement("div", {
+  }, SESSIONS.filter(s => s.starred).length)), React.createElement("button", {
+    className: `seg-btn ${filter === 'waiting' ? 'active' : ''}`,
+    onClick: () => setFilter('waiting')
+  }, "Waiting ", React.createElement("span", {
+    className: "count"
+  }, SESSIONS.filter(s => s.state === 'waiting').length)), React.createElement("button", {
+    className: `seg-btn ${filter === 'working' ? 'active' : ''}`,
+    onClick: () => setFilter('working')
+  }, "Working ", React.createElement("span", {
+    className: "count"
+  }, SESSIONS.filter(s => s.state === 'working').length)), React.createElement("button", {
+    className: `seg-btn ${filter === 'attached' ? 'active' : ''}`,
+    onClick: () => setFilter('attached')
+  }, "Attached ", React.createElement("span", {
+    className: "count"
+  }, SESSIONS.filter(s => s.clients > 0).length))), React.createElement("div", {
     className: "search-sm"
   }, React.createElement(IconSearch, {
     size: 13
@@ -555,16 +560,8 @@ const KeepAwakeButton = ({
   session: s,
   disabled
 }) => {
-  const [keep, setKeep] = React.useState(!!s.keepAwake);
+  const [keep, toggle] = useSessionFlag(s, s.keepAwake, 'keep_awake');
   if (!autoSleepOn()) return null;
-  const toggle = e => {
-    e.stopPropagation();
-    const next = !keep;
-    setKeep(next);
-    setSessionIconPatch(s.hostName, s.id, {
-      keep_awake: next
-    });
-  };
   return React.createElement("button", {
     className: `action-btn icon ${keep ? 'starred' : ''}`,
     onClick: toggle,
@@ -575,6 +572,20 @@ const KeepAwakeButton = ({
     size: 14
   }));
 };
+const StarButton = ({
+  starred,
+  onClick,
+  disabled
+}) => React.createElement("button", {
+  className: `action-btn icon star ${starred ? 'starred' : ''}`,
+  onClick: onClick,
+  disabled: disabled,
+  "data-tip": starred ? 'Remove from favorites' : 'Add to favorites',
+  "aria-label": starred ? 'Remove from favorites' : 'Add to favorites'
+}, React.createElement(IconStar, {
+  size: 14,
+  fill: starred ? 'currentColor' : 'none'
+}));
 const OffloadedNote = ({
   session: s
 }) => {
@@ -594,18 +605,10 @@ const FullSessionRow = ({
   allTags,
   onTagClick
 }) => {
-  const [starred, setStarred] = React.useState(s.starred);
+  const [starred, toggleStar] = useSessionFlag(s, s.starred, 'starred');
   const [tagAnchor, setTagAnchor] = React.useState(null);
   const [recreating, setRecreating] = React.useState(false);
   const [busy, setBusy] = React.useState(null);
-  const toggleStar = e => {
-    e.stopPropagation();
-    const next = !starred;
-    setStarred(next);
-    setSessionIconPatch(s.hostName, s.id, {
-      starred: next
-    });
-  };
   const onHandoff = async e => {
     e.stopPropagation();
     try {
@@ -769,26 +772,28 @@ const FullSessionRow = ({
     className: "muted num col-h4"
   }, s.uptime), React.createElement("td", null, React.createElement("div", {
     className: "actions-cell"
-  }, offloaded ? React.createElement(React.Fragment, null, React.createElement("button", {
+  }, offloaded ? React.createElement(React.Fragment, null, React.createElement(StarButton, {
+    starred: starred,
+    onClick: toggleStar,
+    disabled: recreating
+  }), React.createElement("button", {
     className: "action-btn primary",
     onClick: onRecreate,
     disabled: recreating,
     title: "Bring the tmux session back at its saved working directory and open it in a new tab"
   }, recreating ? 'Recreating…' : 'Recreate'), React.createElement("button", {
-    className: "action-btn",
+    className: "action-btn icon danger",
     onClick: onForget,
     disabled: recreating,
-    title: "Forget the saved working directory"
-  }, "Forget")) : React.createElement(React.Fragment, null, React.createElement("button", {
-    className: `action-btn icon star ${starred ? 'starred' : ''}`,
+    "data-tip": "Forget it: drop the saved working directory",
+    "aria-label": "Forget session"
+  }, React.createElement(IconClose, {
+    size: 14
+  }))) : React.createElement(React.Fragment, null, React.createElement(StarButton, {
+    starred: starred,
     onClick: toggleStar,
-    disabled: !!busy,
-    "data-tip": starred ? 'Remove from favorites' : 'Add to favorites',
-    "aria-label": starred ? 'Remove from favorites' : 'Add to favorites'
-  }, React.createElement(IconStar, {
-    size: 14,
-    fill: starred ? 'currentColor' : 'none'
-  })), React.createElement("button", {
+    disabled: !!busy
+  }), React.createElement("button", {
     className: "action-btn icon",
     onClick: onHandoff,
     disabled: !!busy,
@@ -821,6 +826,7 @@ Object.assign(window, {
   Sessions,
   FullSessionRow,
   KeepAwakeButton,
+  StarButton,
   OffloadedNote,
   TagChip
 });

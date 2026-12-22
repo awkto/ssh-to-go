@@ -1,6 +1,6 @@
 // Shell: sidebar + topbar
 
-const Sidebar = ({ view, setView, openPalette, sessionCount, hostCount, activeCount, favCount, version, open }) => {
+const Sidebar = ({ view, setView, openPalette, sessionCount, hostCount, waitingCount, workingCount, favCount, version, open }) => {
   return (
     <aside className={`sidebar${open ? ' open' : ''}`}>
       <div className="brand">
@@ -18,7 +18,8 @@ const Sidebar = ({ view, setView, openPalette, sessionCount, hostCount, activeCo
       <div className="nav-section">
         <div className="nav-label">Filters</div>
         <NavItem icon={IconSearch} label="Search…" onClick={openPalette} badge="⌘K" />
-        <NavItem icon={IconCheck} label="Active sessions" onClick={() => setView('sessions', 'active')} badge={activeCount} />
+        <NavItem icon={IconClock} label="Waiting" onClick={() => setView('sessions', 'waiting')} badge={waitingCount} />
+        <NavItem icon={IconActivity} label="Working" onClick={() => setView('sessions', 'working')} badge={workingCount} />
         <NavItem icon={IconStar} label="Favorites" onClick={() => setView('sessions', 'favorites')} badge={favCount} />
       </div>
 
@@ -74,13 +75,13 @@ const Topbar = ({ openPalette, theme, toggleTheme, openNewSession, openTweaks, t
 
       <div className="topbar-right">
         <button className="icon-btn" onClick={openTweaks} title="Tweaks">
-          <IconActivity size={15} />
+          <IconSliders size={15} />
         </button>
         <button className="icon-btn" onClick={toggleTheme} title="Toggle theme">
           {theme === 'dark' ? <IconSun size={15}/> : <IconMoon size={15}/>}
         </button>
         <a className="icon-btn" href="/logout" title="Log out" onClick={(e)=>{ e.preventDefault(); fetch('/api/auth/logout', { method: 'POST' }).then(() => location.href = '/login'); }}>
-          <IconExternalLink size={15} />
+          <IconLogout size={15} />
         </a>
         <div style={{width: 1, height: 20, background: 'var(--hairline)', margin: '0 4px'}} />
         <Button variant="primary" size="sm" icon={IconPlus} onClick={openNewSession}>New session</Button>

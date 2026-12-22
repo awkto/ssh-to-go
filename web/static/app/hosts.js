@@ -4,8 +4,41 @@ const Hosts = ({
 }) => {
   const HOSTS = store.hosts;
   const [search, setSearch] = React.useState('');
-  const [addOpen, setAddOpen] = React.useState(false);
-  const filtered = HOSTS.filter(h => !search || h.fqdn.includes(search));
+  const [filter, setFilter] = React.useState('all');
+  const [editing, setEditing] = React.useState(null);
+  const [syncing, setSyncing] = React.useState('');
+  const q = search.trim().toLowerCase();
+  const tests = {
+    all: () => true,
+    online: h => h.status === 'online',
+    sessions: h => h.sessions > 0
+  };
+  const filtered = HOSTS.filter(h => tests[filter](h) && (!q || h.fqdn.toLowerCase().includes(q) || h.id.toLowerCase().includes(q)));
+  const seg = (id, label) => React.createElement("button", {
+    className: `seg-btn ${filter === id ? 'active' : ''}`,
+    onClick: () => setFilter(id)
+  }, label, " ", React.createElement("span", {
+    className: "count"
+  }, HOSTS.filter(tests[id]).length));
+  const sync = async h => {
+    setSyncing(h.id);
+    try {
+      await scanHost(h.id);
+    } catch (err) {
+      alert(`sync ${h.id} failed: ${err.message}`);
+    } finally {
+      setSyncing('');
+    }
+  };
+  const remove = async h => {
+    const saved = h.missingSessions.length;
+    if (!confirm(`Remove host "${h.id}"? Its running tmux sessions keep running, but ssh-to-go stops tracking them` + (saved ? ` and forgets ${saved} offloaded session${saved === 1 ? '' : 's'}, which can't be resumed afterwards.` : '.'))) return;
+    try {
+      await deleteHost(h.id);
+    } catch (err) {
+      alert('remove failed: ' + err.message);
+    }
+  };
   return React.createElement("div", null, React.createElement("div", {
     className: "page-head"
   }, React.createElement("div", {
@@ -21,24 +54,12 @@ const Hosts = ({
     variant: "primary",
     size: "sm",
     icon: IconPlus,
-    onClick: () => setAddOpen(true)
+    onClick: () => setEditing('new')
   }, "Add host"))), React.createElement("div", {
     className: "filter-bar"
   }, React.createElement("div", {
     className: "seg"
-  }, React.createElement("button", {
-    className: "seg-btn active"
-  }, "All ", React.createElement("span", {
-    className: "count"
-  }, HOSTS.length)), React.createElement("button", {
-    className: "seg-btn"
-  }, "Online ", React.createElement("span", {
-    className: "count"
-  }, HOSTS.filter(h => h.status === 'online').length)), React.createElement("button", {
-    className: "seg-btn"
-  }, "With sessions ", React.createElement("span", {
-    className: "count"
-  }, HOSTS.filter(h => h.sessions > 0).length))), React.createElement("div", {
+  }, seg('all', 'All'), seg('online', 'Online'), seg('sessions', 'With sessions')), React.createElement("div", {
     className: "search-sm"
   }, React.createElement(IconSearch, {
     size: 13
@@ -49,12 +70,16 @@ const Hosts = ({
   }))), React.createElement("div", {
     className: "panel"
   }, React.createElement("table", {
-    className: "tbl"
+    className: "tbl host-tbl"
   }, React.createElement("thead", null, React.createElement("tr", null, React.createElement("th", {
     style: {
       width: '28%'
     }
-  }, "Host (FQDN)"), React.createElement("th", null, "Sessions"), React.createElement("th", {
+  }, "Host (FQDN)"), React.createElement("th", null, React.createElement("span", {
+    className: "wide"
+  }, "Sessions"), React.createElement("span", {
+    className: "narrow"
+  }, "Open")), React.createElement("th", {
     className: "hide-mobile"
   }, "Operating system"), React.createElement("th", {
     className: "hide-mobile"
@@ -80,12 +105,18 @@ const Hosts = ({
     className: "host-user"
   }, h.user, "@", h.fqdn.split(':')[0])))), React.createElement("td", null, h.sessions > 0 ? React.createElement(Pill, {
     variant: "accent"
-  }, h.sessions, " sessions") : React.createElement("span", {
+  }, h.sessions, React.createElement("span", {
+    className: "wide"
+  }, "\xA0sessions")) : React.createElement("span", {
     className: "muted",
     style: {
       fontSize: 12.5
     }
-  }, "No sessions")), React.createElement("td", {
+  }, React.createElement("span", {
+    className: "wide"
+  }, "No sessions"), React.createElement("span", {
+    className: "narrow"
+  }, "0"))), React.createElement("td", {
     className: "hide-mobile"
   }, React.createElement(OsChip, {
     os: h.os,
@@ -127,27 +158,48 @@ const Hosts = ({
   }, h.lastSync), React.createElement("td", null, React.createElement("div", {
     className: "actions-cell"
   }, React.createElement("button", {
-    className: "action-btn primary",
-    onClick: openNewSession
+    className: "action-btn icon primary",
+    onClick: () => openNewSession(h.id),
+    "data-tip": "New session on this host",
+    "aria-label": `New session on ${h.id}`
   }, React.createElement(IconPlus, {
-    size: 12
-  }), "New session"), React.createElement("button", {
-    className: "action-btn",
-    onClick: () => scanAll().catch(err => alert(err.message)),
-    title: "Re-scan this host"
+    size: 14
+  })), React.createElement("button", {
+    className: `action-btn icon ${syncing === h.id ? 'busy' : ''}`,
+    onClick: () => sync(h),
+    disabled: !!syncing,
+    "data-tip": "Sync this host now",
+    "aria-label": `Sync ${h.id}`
   }, React.createElement(IconRefresh, {
-    size: 12
-  }), "Sync")))))))), addOpen && React.createElement(AddHostModal, {
-    onClose: () => setAddOpen(false)
+    size: 14
+  })), React.createElement("button", {
+    className: "action-btn icon",
+    onClick: () => setEditing(h),
+    "data-tip": "Edit host",
+    "aria-label": `Edit ${h.id}`
+  }, React.createElement(IconEdit, {
+    size: 14
+  })), React.createElement("button", {
+    className: "action-btn icon danger",
+    onClick: () => remove(h),
+    "data-tip": "Remove host",
+    "aria-label": `Remove ${h.id}`
+  }, React.createElement(IconClose, {
+    size: 14
+  }))))))))), editing && React.createElement(HostModal, {
+    host: editing === 'new' ? null : editing,
+    onClose: () => setEditing(null)
   }));
 };
-const AddHostModal = ({
+const HostModal = ({
+  host,
   onClose
 }) => {
-  const [name, setName] = React.useState('');
-  const [address, setAddress] = React.useState('');
-  const [port, setPort] = React.useState(22);
-  const [user, setUser] = React.useState('');
+  const cfg = host && host._raw.config || {};
+  const [name, setName] = React.useState(cfg.name || '');
+  const [address, setAddress] = React.useState(cfg.address || '');
+  const [port, setPort] = React.useState(cfg.port || 22);
+  const [user, setUser] = React.useState(cfg.user || '');
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState('');
   const submit = async e => {
@@ -155,7 +207,11 @@ const AddHostModal = ({
     setErr('');
     setBusy(true);
     try {
-      await addHost({
+      if (host) await updateHost(host.id, {
+        address,
+        port: Number(port) || 22,
+        user
+      });else await addHost({
         name: name || undefined,
         address,
         port: Number(port) || 22,
@@ -183,7 +239,7 @@ const AddHostModal = ({
       alignItems: 'center',
       gap: 12
     }
-  }, React.createElement("div", null, React.createElement("h3", null, "Add host"), React.createElement("p", null, "Register a target host for tmux sessions.")), React.createElement("button", {
+  }, React.createElement("div", null, React.createElement("h3", null, host ? 'Edit host' : 'Add host'), React.createElement("p", null, host ? 'Change how ssh-to-go connects to this host.' : 'Register a target host for tmux sessions.')), React.createElement("button", {
     className: "icon-btn",
     onClick: onClose
   }, React.createElement(IconClose, {
@@ -214,14 +270,16 @@ const AddHostModal = ({
     className: "input mono",
     value: user,
     onChange: e => setUser(e.target.value),
-    placeholder: "leave empty to use default"
+    placeholder: "leave empty to use default",
+    required: !!host
   })), React.createElement("div", {
     className: "field"
   }, React.createElement("label", null, "Name"), React.createElement("input", {
     className: "input mono",
     value: name,
     onChange: e => setName(e.target.value),
-    placeholder: "defaults to address"
+    placeholder: "defaults to address",
+    disabled: !!host
   })), err && React.createElement("div", {
     style: {
       color: 'var(--err)',
@@ -236,9 +294,9 @@ const AddHostModal = ({
     variant: "primary",
     type: "submit",
     disabled: busy
-  }, busy ? 'Adding…' : 'Add host')))));
+  }, busy ? 'Saving…' : host ? 'Save' : 'Add host')))));
 };
 Object.assign(window, {
   Hosts,
-  AddHostModal
+  HostModal
 });

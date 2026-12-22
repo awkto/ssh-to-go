@@ -1,6 +1,6 @@
 // Command palette (Cmd+K)
 
-const Palette = ({ store, onClose, onOpenSession, setView, openNewSession }) => {
+const Palette = ({ store, onClose, onOpenSession, setView, toggleTheme, openNewSession }) => {
   const [q, setQ] = React.useState('');
   const [idx, setIdx] = React.useState(0);
   const HOSTS = store.hosts;
@@ -28,7 +28,7 @@ const Palette = ({ store, onClose, onOpenSession, setView, openNewSession }) => 
       { kind: 'action', title: 'Go to sessions', icon: IconTerminal, action: () => { setView('sessions'); onClose(); } },
       { kind: 'action', title: 'Go to hosts', icon: IconServer, action: () => { setView('hosts'); onClose(); } },
       { kind: 'action', title: 'Go to settings', icon: IconSettings, action: () => { setView('settings'); onClose(); } },
-      { kind: 'action', title: 'Toggle theme', sub: '⇧⌘L', icon: IconMoon, action: () => { document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; onClose(); } },
+      { kind: 'action', title: 'Toggle theme', icon: IconMoon, action: () => { toggleTheme(); onClose(); } },
     ].filter(a => !q || a.title.toLowerCase().includes(ql));
     return [
       { label: 'Sessions', items: sessions },

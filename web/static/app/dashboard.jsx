@@ -8,7 +8,10 @@ const Dashboard = ({ store, setView, openSession, openNewSession }) => {
   // and rendered at the bottom of the Recent sessions table.
   const openCount = SESSIONS.filter(s => s.status !== 'offloaded').length;
   const offloadedCount = SESSIONS.length - openCount;
-  const activeCount = SESSIONS.filter(s => s.activity === 'active').length;
+  const workingCount = SESSIONS.filter(s => s.state === 'working').length;
+  const waitingCount = SESSIONS.filter(s => s.state === 'waiting').length;
+  const onlineCount = HOSTS.filter(h => h.status === 'online').length;
+  const offlineCount = HOSTS.length - onlineCount;
   const attached = SESSIONS.filter(s => s.clients > 0).length;
   const totalHostLoad = HOSTS.length
     ? HOSTS.reduce((sum, h) => sum.map((v, i) => v + (h.load[i] || 0)), Array(20).fill(0)).map(v => v / HOSTS.length)
@@ -19,7 +22,7 @@ const Dashboard = ({ store, setView, openSession, openNewSession }) => {
       <div className="page-head">
         <div className="page-title-block">
           <h1>Dashboard</h1>
-          <p>{HOSTS.length} hosts online · {openCount} sessions open · {activeCount} active · {attached} with clients attached</p>
+          <p>{onlineCount} of {HOSTS.length} hosts online · {openCount} sessions open · {waitingCount} waiting · {attached} with clients attached</p>
         </div>
         <div className="page-actions">
           <Button variant="secondary" size="sm" icon={IconRefresh} onClick={() => store.refresh()}>Refresh</Button>
@@ -32,14 +35,14 @@ const Dashboard = ({ store, setView, openSession, openNewSession }) => {
         <StatCard
           label="Hosts"
           value={HOSTS.length}
-          sub={<><span className="dot ok" style={{width:6,height:6,boxShadow:'none', display:'inline-block', marginRight:5}}></span>All online</>}
+          sub={<><span className={`dot ${offlineCount ? 'err' : 'ok'}`} style={{width:6,height:6,boxShadow:'none', display:'inline-block', marginRight:5}}></span>{offlineCount ? `${offlineCount} offline` : 'All online'}</>}
           delta={null}
           spark={<Sparkline data={totalHostLoad} width={70} height={20} />}
         />
         <StatCard
           label="Open sessions"
           value={<>{openCount}<span style={{fontSize:14, color:'var(--fg-subtle)', fontWeight:500, marginLeft:6}}>of {SESSIONS.length}</span></>}
-          sub={<span>{activeCount} active · {openCount - activeCount} idle{offloadedCount > 0 && <> · {offloadedCount} offloaded</>}</span>}
+          sub={<span>{workingCount} working · {waitingCount} waiting{offloadedCount > 0 && <> · {offloadedCount} offloaded</>}</span>}
           delta={null}
         />
         <StatCard
@@ -69,7 +72,8 @@ const Dashboard = ({ store, setView, openSession, openNewSession }) => {
               <div className="seg">
                 <button className="seg-btn active" onClick={() => setView('sessions', 'all')}>All <span className="count">{SESSIONS.length}</span></button>
                 <button className="seg-btn" onClick={() => setView('sessions', 'open')}>Open <span className="count">{openCount}</span></button>
-                <button className="seg-btn" onClick={() => setView('sessions', 'active')}>Active <span className="count">{activeCount}</span></button>
+                <button className="seg-btn" onClick={() => setView('sessions', 'waiting')}>Waiting <span className="count">{waitingCount}</span></button>
+                <button className="seg-btn" onClick={() => setView('sessions', 'working')}>Working <span className="count">{workingCount}</span></button>
                 <button className="seg-btn" onClick={() => setView('sessions', 'attached')}>Attached <span className="count">{attached}</span></button>
               </div>
             </div>
@@ -112,7 +116,7 @@ const Dashboard = ({ store, setView, openSession, openNewSession }) => {
           </div>
         </div>
 
-        {/* Right column: host load + activity */}
+        {/* Right column: host load + public key */}
         <div style={{display:'flex', flexDirection:'column', gap:16}}>
           <div className="panel">
             <div className="panel-head">
@@ -135,15 +139,7 @@ const Dashboard = ({ store, setView, openSession, openNewSession }) => {
             </div>
           </div>
 
-          <div className="panel">
-            <div className="panel-head">
-              <h2>Activity</h2>
-              <span className="muted" style={{fontSize:11.5}}>coming soon</span>
-            </div>
-            <div style={{padding:'28px 16px', color:'var(--fg-subtle)', fontSize:12.5, textAlign:'center'}}>
-              Live activity feed lands with backend event log (issue #20).
-            </div>
-          </div>
+          {store.settings.show_pub_key && <PubKeyPanel keypair={store.settings.default_keypair} />}
         </div>
       </div>
     </div>
@@ -167,6 +163,38 @@ const HostBar = ({ label, value }) => {
       <div className="host-bar-label">{label}</div>
       <div className="host-bar-value mono" style={{ color: has ? 'var(--fg)' : 'var(--fg-faint)' }}>
         {has ? `${Math.round(pct)}%` : '—'}
+      </div>
+    </div>
+  );
+};
+
+// The default keypair's public key, for pasting into authorized_keys.
+// Shown when Settings → "Show public key on dashboard" is on.
+const PubKeyPanel = ({ keypair }) => {
+  const [key, setKey] = React.useState(null); // { public_key, keypair_name }
+  const [err, setErr] = React.useState('');
+  const [copied, setCopied] = React.useState(false);
+  React.useEffect(() => {
+    let live = true;
+    setErr('');
+    fetch('/api/pubkey')
+      .then(async r => { if (!r.ok) throw new Error(await r.text()); return r.json(); })
+      .then(k => { if (live) setKey(k); })
+      .catch(e => { if (live) setErr(e.message); });
+    return () => { live = false; };
+  }, [keypair]);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(key.public_key); setCopied(true); setTimeout(() => setCopied(false), 1500); }
+    catch (e) { alert('copy failed: ' + e.message); }
+  };
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <h2>Public key</h2>
+        {key && <Button variant="secondary" size="sm" icon={IconCopy} onClick={copy}>{copied ? 'Copied' : 'Copy'}</Button>}
+      </div>
+      <div className="panel-body mono" style={{fontSize:11.5, wordBreak:'break-all', color:'var(--fg-muted)'}}>
+        {err || (key ? key.public_key : 'Loading…')}
       </div>
     </div>
   );
@@ -249,17 +277,11 @@ const MissingSessionsPanel = ({ missing }) => {
 };
 
 const SessionRow = ({ session: s, onOpen }) => {
-  const [starred, setStarred] = React.useState(s.starred);
+  const [starred, toggleStar] = useSessionFlag(s, s.starred, 'starred');
   const [recreating, setRecreating] = React.useState(false);
   // null | 'offloading' | 'ending' — shared so both destructive actions
   // disable each other while one is in flight.
   const [busy, setBusy] = React.useState(null);
-  const toggleStar = (e) => {
-    e.stopPropagation();
-    const next = !starred;
-    setStarred(next);
-    setSessionIconPatch(s.hostName, s.id, { starred: next });
-  };
   const onHandoff = async (e) => {
     e.stopPropagation();
     try { const cmd = await getHandoff(s.hostName, s.id); await navigator.clipboard.writeText(cmd); } catch(err) { alert('handoff failed: ' + err.message); }
@@ -338,17 +360,16 @@ const SessionRow = ({ session: s, onOpen }) => {
         <div className="actions-cell">
           {offloaded ? (
             <React.Fragment>
+              <StarButton starred={starred} onClick={toggleStar} disabled={recreating} />
               <button className="action-btn primary" onClick={onRecreate} disabled={recreating}
                       title="Bring the tmux session back at its saved working directory and open it in a new tab">
                 {recreating ? 'Recreating…' : 'Recreate'}
               </button>
-              <button className="action-btn" onClick={onForget} disabled={recreating} title="Forget the saved working directory">Forget</button>
+              <button className="action-btn icon danger" onClick={onForget} disabled={recreating} data-tip="Forget it: drop the saved working directory" aria-label="Forget session"><IconClose size={14} /></button>
             </React.Fragment>
           ) : (
             <React.Fragment>
-              <button className={`action-btn icon star ${starred ? 'starred' : ''}`} onClick={toggleStar} disabled={!!busy} data-tip={starred ? 'Remove from favorites' : 'Add to favorites'} aria-label={starred ? 'Remove from favorites' : 'Add to favorites'}>
-                <IconStar size={14} fill={starred ? 'currentColor' : 'none'} />
-              </button>
+              <StarButton starred={starred} onClick={toggleStar} disabled={!!busy} />
               <button className="action-btn icon" onClick={onHandoff} disabled={!!busy} data-tip="Copy the SSH command to attach from your own terminal" aria-label="Copy SSH command">
                 <IconCopy size={14} />
               </button>

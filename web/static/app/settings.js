@@ -1,5 +1,3 @@
-// Settings
-
 const Settings = ({
   store
 }) => {
@@ -91,6 +89,23 @@ const Settings = ({
     className: "setting-row"
   }, React.createElement("div", {
     className: "setting-label"
+  }, React.createElement("h4", null, "Default host"), React.createElement("p", null, "The host the New Session form starts on, on the web and in the app. Also used for one-off commands sent through the API without a host.")), React.createElement("div", null, React.createElement("select", {
+    className: "select",
+    value: draft.default_host || '',
+    onChange: e => set({
+      default_host: e.target.value
+    })
+  }, React.createElement("option", {
+    value: ""
+  }, "Most recently used"), draft.default_host && !store.hosts.some(h => h.id === draft.default_host) && React.createElement("option", {
+    value: draft.default_host
+  }, draft.default_host, " (removed)"), store.hosts.map(h => React.createElement("option", {
+    key: h.id,
+    value: h.id
+  }, h.id))))), React.createElement("div", {
+    className: "setting-row"
+  }, React.createElement("div", {
+    className: "setting-label"
   }, React.createElement("h4", null, "New session directory"), React.createElement("p", null, "Prefills the working directory on the New Session form. Leave empty for ~/sessions/. Set it to ", React.createElement("code", null, "~/sessions/$name"), " to give every session a directory of its own; ", React.createElement("code", null, "$date"), " is today as YYYY-MM-DD.")), React.createElement("div", null, React.createElement("input", {
     className: "input mono",
     value: draft.new_session_dir || '',
@@ -102,7 +117,7 @@ const Settings = ({
     className: "setting-row"
   }, React.createElement("div", {
     className: "setting-label"
-  }, React.createElement("h4", null, "Recent commands"), React.createElement("p", null, "Commands sessions were started with, offered as chips on the New Session form. Removing one applies immediately — no need to Save.")), React.createElement("div", null, (store.recentCommands || []).length === 0 ? React.createElement("span", {
+  }, React.createElement("h4", null, "Recent commands"), React.createElement("p", null, "Commands sessions were started with, offered as chips on the New Session form. Removing one applies immediately \u2014 no need to Save.")), React.createElement("div", null, (store.recentCommands || []).length === 0 ? React.createElement("span", {
     className: "muted",
     style: {
       fontSize: 12.5
@@ -117,7 +132,7 @@ const Settings = ({
     title: rc.command
   }, rc.command), React.createElement("span", {
     className: "rc-count mono"
-  }, rc.count, "×"), React.createElement("button", {
+  }, rc.count, "\xD7"), React.createElement("button", {
     type: "button",
     className: "rc-forget",
     title: `Forget ${rc.command}`,
@@ -155,25 +170,27 @@ const Settings = ({
   }, React.createElement("option", {
     value: "latest"
   }, "Latest resize"), React.createElement("option", {
-    value: "aggressive"
-  }, "Aggressive (smallest)"), React.createElement("option", {
-    value: "manual"
-  }, "Manual")))), React.createElement("div", {
+    value: "smallest"
+  }, "Smallest client"), React.createElement("option", {
+    value: "largest"
+  }, "Largest client")))), React.createElement("div", {
     className: "setting-row"
   }, React.createElement("div", {
     className: "setting-label"
   }, React.createElement("h4", null, "Terminal tab title"), React.createElement("p", null, "How the browser tab title appears for terminal sessions.")), React.createElement("div", null, React.createElement("select", {
     className: "select",
-    value: draft.tab_title_format || 'session',
+    value: draft.tab_title_format || 'host-session',
     onChange: e => set({
       tab_title_format: e.target.value
     })
   }, React.createElement("option", {
-    value: "session"
+    value: "host-session"
+  }, "host / session"), React.createElement("option", {
+    value: "session-host"
+  }, "session / host"), React.createElement("option", {
+    value: "session-only"
   }, "session only"), React.createElement("option", {
-    value: "session_at_host"
-  }, "session @ host"), React.createElement("option", {
-    value: "host"
+    value: "host-only"
   }, "host only")))), React.createElement("div", {
     className: "setting-row"
   }, React.createElement("div", {
@@ -226,7 +243,7 @@ const Settings = ({
     className: "setting-row"
   }, React.createElement("div", {
     className: "setting-label"
-  }, React.createElement("h4", null, "File browser base URL"), React.createElement("p", null, "The session's directory is appended to this, e.g. ", React.createElement("code", null, "https://files.example.com/files"), " becomes ", React.createElement("code", null, "…/files/home/you/project"), ".")), React.createElement("div", null, React.createElement("input", {
+  }, React.createElement("h4", null, "File browser base URL"), React.createElement("p", null, "The session's directory is appended to this, e.g. ", React.createElement("code", null, "https://files.example.com/files"), " becomes ", React.createElement("code", null, "\u2026/files/home/you/project"), ".")), React.createElement("div", null, React.createElement("input", {
     className: "input mono",
     value: draft.file_browser_base_url || '',
     onChange: e => set({
@@ -293,7 +310,7 @@ const Settings = ({
     style: {
       fontSize: 12
     }
-  }, "Read-only · management UI coming soon")), React.createElement("div", {
+  }, "Read-only \xB7 management UI coming soon")), React.createElement("div", {
     className: "panel-body"
   }, store.keypairs.length === 0 && React.createElement("div", {
     className: "muted",
@@ -473,7 +490,7 @@ const ApiTokensPanel = () => {
   const [name, setName] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState('');
-  const [justCreated, setJustCreated] = React.useState(null); // { name, token }
+  const [justCreated, setJustCreated] = React.useState(null);
   const [copied, setCopied] = React.useState(false);
   const load = React.useCallback(async () => {
     try {
@@ -561,7 +578,7 @@ const ApiTokensPanel = () => {
     style: {
       color: 'var(--ok)'
     }
-  }, "New token: ", justCreated.name), React.createElement("p", null, "Copy it now — it won't be shown again. Paste this into the Android app's \"API token\" field.")), React.createElement("div", {
+  }, "New token: ", justCreated.name), React.createElement("p", null, "Copy it now \u2014 it won't be shown again. Paste this into the Android app's \"API token\" field.")), React.createElement("div", {
     style: {
       display: 'flex',
       flexDirection: 'column',
@@ -628,7 +645,7 @@ const ApiTokensPanel = () => {
     style: {
       fontSize: 13
     }
-  }, "Loading…"), tokens && tokens.length === 0 && React.createElement("div", {
+  }, "Loading\u2026"), tokens && tokens.length === 0 && React.createElement("div", {
     className: "muted",
     style: {
       fontSize: 13

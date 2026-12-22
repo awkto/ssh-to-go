@@ -8,7 +8,9 @@ const App = () => {
     return localStorage.getItem('sshtogo.view') || 'dashboard';
   });
   const [paletteOpen, setPaletteOpen] = React.useState(false);
-  const [newSessOpen, setNewSessOpen] = React.useState(false);
+  // null when closed, else { host }: the host id to preselect, or ''.
+  const [newSess, setNewSess] = React.useState(null);
+  const openNewSession = (host) => setNewSess({ host: host || '' });
   const [tweaksOpen, setTweaksOpen] = React.useState(false);
   const [sessionFilter, setSessionFilter] = React.useState('all');
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
@@ -44,7 +46,7 @@ const App = () => {
         setPaletteOpen(p => !p);
       } else if ((e.metaKey || e.ctrlKey) && e.key === 'n') {
         e.preventDefault();
-        setNewSessOpen(true);
+        openNewSession();
       } else if (e.key === ',' && (e.metaKey || e.ctrlKey) && e.shiftKey) {
         e.preventDefault();
         setTweaksOpen(t => !t);
@@ -54,15 +56,16 @@ const App = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');
   const openSession = (s) => openTerminal(s.hostName, s.id);
 
   const renderView = () => {
     switch (view) {
-      case 'dashboard': return <Dashboard store={store} setView={navigate} openSession={openSession} openNewSession={() => setNewSessOpen(true)} />;
-      case 'sessions': return <Sessions store={store} openSession={openSession} openNewSession={() => setNewSessOpen(true)} initialFilter={sessionFilter} />;
-      case 'hosts': return <Hosts store={store} openNewSession={() => setNewSessOpen(true)} />;
+      case 'dashboard': return <Dashboard store={store} setView={navigate} openSession={openSession} openNewSession={() => openNewSession()} />;
+      case 'sessions': return <Sessions store={store} openSession={openSession} openNewSession={() => openNewSession()} initialFilter={sessionFilter} />;
+      case 'hosts': return <Hosts store={store} openNewSession={openNewSession} />;
       case 'settings': return <Settings store={store} />;
-      default: return <Dashboard store={store} setView={navigate} openSession={openSession} openNewSession={() => setNewSessOpen(true)} />;
+      default: return <Dashboard store={store} setView={navigate} openSession={openSession} openNewSession={() => openNewSession()} />;
     }
   };
 
@@ -77,7 +80,8 @@ const App = () => {
         openTweaks={() => setTweaksOpen(true)}
         sessionCount={store.sessions.length}
         hostCount={store.hosts.length}
-        activeCount={store.activeSessionCount}
+        waitingCount={store.sessions.filter(s => s.state === 'waiting').length}
+        workingCount={store.sessions.filter(s => s.state === 'working').length}
         favCount={favCount}
         version={store.raw.version}
         open={sidebarOpen}
@@ -87,8 +91,8 @@ const App = () => {
         <Topbar
           openPalette={() => setPaletteOpen(true)}
           theme={theme}
-          toggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-          openNewSession={() => setNewSessOpen(true)}
+          toggleTheme={toggleTheme}
+          openNewSession={() => openNewSession()}
           openTweaks={() => setTweaksOpen(true)}
           toggleSidebar={() => setSidebarOpen(o => !o)}
         />
@@ -102,11 +106,12 @@ const App = () => {
           store={store}
           onClose={() => setPaletteOpen(false)}
           onOpenSession={(s) => { openSession(s); setPaletteOpen(false); }}
-          setView={setView}
-          openNewSession={() => setNewSessOpen(true)}
+          setView={navigate}
+          toggleTheme={toggleTheme}
+          openNewSession={() => openNewSession()}
         />
       )}
-      {newSessOpen && <NewSession store={store} onClose={() => setNewSessOpen(false)} />}
+      {newSess && <NewSession store={store} initialHost={newSess.host} onClose={() => setNewSess(null)} />}
 
       {tweaksOpen && (
         <Tweaks

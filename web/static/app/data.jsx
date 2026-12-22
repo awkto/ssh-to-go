@@ -232,10 +232,6 @@ function adaptKeypairs() {
   }));
 }
 
-function activeSessionCount() {
-  return STORE.sessions.filter(s => s.session && s.session.attached).length;
-}
-
 function timeAgo(d) {
   const diff = Math.max(0, Date.now() - d.getTime());
   const s = Math.floor(diff / 1000);
@@ -284,7 +280,6 @@ function useStore() {
     recentCommands: STORE.recentCommands,
     loading: STORE.loading,
     error: STORE.error,
-    activeSessionCount: activeSessionCount(),
     refresh,
     raw: STORE,
   };
@@ -377,6 +372,24 @@ async function setSessionIconPatch(hostName, sessionName, patch) {
   notify();
 }
 
+// A per-session on/off preference (star, keep-awake) for a row button.
+// Flips at once, follows the stored value when another tab or client changes
+// it, and goes back if the save fails.
+function useSessionFlag(session, value, key) {
+  const [on, setOn] = React.useState(!!value);
+  React.useEffect(() => { setOn(!!value); }, [value]);
+  const toggle = (e) => {
+    e.stopPropagation();
+    const next = !on;
+    setOn(next);
+    setSessionIconPatch(session.hostName, session.id, { [key]: next }).catch(err => {
+      setOn(!next);
+      alert('saving failed: ' + err.message);
+    });
+  };
+  return [on, toggle];
+}
+
 // Every tag in use across the given sessions, with how many carry it,
 // sorted by name. Drives the tag filter and the tag editor's suggestions.
 function tagCounts(sessions) {
@@ -435,6 +448,36 @@ async function addHost(payload) {
   await refresh();
 }
 
+// The PUT replaces key, OS and icon outright, so start from what the host has.
+async function updateHost(hostName, patch) {
+  const h = STORE.hosts.find(x => x.config && x.config.name === hostName);
+  const c = (h && h.config) || {};
+  const r = await authFetch(`/api/hosts/${encodeURIComponent(hostName)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      address: c.address, port: c.port, user: c.user, key_name: c.key_name,
+      os: c.os, icon: c.icon, icon_color: c.icon_color, ...patch,
+    }),
+  });
+  if (!r.ok) throw new Error(await r.text());
+  await refresh();
+}
+
+async function deleteHost(hostName) {
+  const r = await authFetch(`/api/hosts/${encodeURIComponent(hostName)}`, { method: 'DELETE' });
+  if (!r.ok) throw new Error(await r.text());
+  await refresh();
+}
+
+async function scanHost(hostName) {
+  const r = await authFetch(`/api/hosts/${encodeURIComponent(hostName)}/scan`, { method: 'POST' });
+  // A failed scan still marks the host offline server-side; show that too.
+  const err = r.ok ? null : await r.text();
+  await refresh();
+  if (err) throw new Error(err);
+}
+
 async function scanAll() {
   const r = await authFetch('/api/scan', { method: 'POST' });
   if (!r.ok) throw new Error(await r.text());
@@ -458,6 +501,6 @@ Object.assign(window, {
   createSession, killSession, offloadSession, recreateSession, forgetSession,
   renameSession, getHandoff, forgetRecentCommand,
   setSessionIconPatch, setSessionTags, setTagColor, tagCounts, normalizeTag,
-  addHost, scanAll, openTerminal, terminalURL,
+  addHost, updateHost, deleteHost, scanHost, scanAll, useSessionFlag, openTerminal, terminalURL,
   timeAgo, formatUptime,
 });

@@ -32,7 +32,7 @@ const Sessions = ({ store, openSession, openNewSession, initialFilter }) => {
   const cmp = sortComparators[sortBy] || sortComparators.activity;
   const filtered = SESSIONS.filter(s => {
     if (filter === 'open' && s.status === 'offloaded') return false;
-    if (filter === 'active' && s.activity !== 'active') return false;
+    if ((filter === 'working' || filter === 'waiting') && s.state !== filter) return false;
     if (filter === 'attached' && !s.clients) return false;
     if (filter === 'favorites' && !s.starred) return false;
     if (tagFilter === UNTAGGED && s.tags.length) return false;
@@ -82,9 +82,10 @@ const Sessions = ({ store, openSession, openNewSession, initialFilter }) => {
         <div className="seg">
           <button className={`seg-btn ${filter==='all'?'active':''}`} onClick={()=>setFilter('all')}>All <span className="count">{SESSIONS.length}</span></button>
           <button className={`seg-btn ${filter==='open'?'active':''}`} onClick={()=>setFilter('open')}>Open <span className="count">{SESSIONS.filter(s=>s.status!=='offloaded').length}</span></button>
-          <button className={`seg-btn ${filter==='active'?'active':''}`} onClick={()=>setFilter('active')}>Active <span className="count">{SESSIONS.filter(s=>s.activity==='active').length}</span></button>
-          <button className={`seg-btn ${filter==='attached'?'active':''}`} onClick={()=>setFilter('attached')}>Attached <span className="count">{SESSIONS.filter(s=>s.clients>0).length}</span></button>
           <button className={`seg-btn ${filter==='favorites'?'active':''}`} onClick={()=>setFilter('favorites')}>Favorites <span className="count">{SESSIONS.filter(s=>s.starred).length}</span></button>
+          <button className={`seg-btn ${filter==='waiting'?'active':''}`} onClick={()=>setFilter('waiting')}>Waiting <span className="count">{SESSIONS.filter(s=>s.state==='waiting').length}</span></button>
+          <button className={`seg-btn ${filter==='working'?'active':''}`} onClick={()=>setFilter('working')}>Working <span className="count">{SESSIONS.filter(s=>s.state==='working').length}</span></button>
+          <button className={`seg-btn ${filter==='attached'?'active':''}`} onClick={()=>setFilter('attached')}>Attached <span className="count">{SESSIONS.filter(s=>s.clients>0).length}</span></button>
         </div>
         <div className="search-sm">
           <IconSearch size={13}/>
@@ -387,14 +388,8 @@ const SortMenu = ({ sortBy, setSortBy }) => {
 const autoSleepOn = () => (STORE.settings && STORE.settings.idle_offload_hours > 0);
 
 const KeepAwakeButton = ({ session: s, disabled }) => {
-  const [keep, setKeep] = React.useState(!!s.keepAwake);
+  const [keep, toggle] = useSessionFlag(s, s.keepAwake, 'keep_awake');
   if (!autoSleepOn()) return null;
-  const toggle = (e) => {
-    e.stopPropagation();
-    const next = !keep;
-    setKeep(next);
-    setSessionIconPatch(s.hostName, s.id, { keep_awake: next });
-  };
   return (
     <button className={`action-btn icon ${keep ? 'starred' : ''}`} onClick={toggle} disabled={disabled}
             data-tip={keep ? 'Keep awake: exempt from idle auto-offload' : 'Let this session auto-offload when idle'}
@@ -403,6 +398,14 @@ const KeepAwakeButton = ({ session: s, disabled }) => {
     </button>
   );
 };
+
+const StarButton = ({ starred, onClick, disabled }) => (
+  <button className={`action-btn icon star ${starred ? 'starred' : ''}`} onClick={onClick} disabled={disabled}
+          data-tip={starred ? 'Remove from favorites' : 'Add to favorites'}
+          aria-label={starred ? 'Remove from favorites' : 'Add to favorites'}>
+    <IconStar size={14} fill={starred ? 'currentColor' : 'none'} />
+  </button>
+);
 
 // Why a session is in the offloaded state, and what comes back with it.
 const OffloadedNote = ({ session: s }) => {
@@ -416,18 +419,12 @@ const OffloadedNote = ({ session: s }) => {
 };
 
 const FullSessionRow = ({ session: s, onOpen, allTags, onTagClick }) => {
-  const [starred, setStarred] = React.useState(s.starred);
+  const [starred, toggleStar] = useSessionFlag(s, s.starred, 'starred');
   // The tag button element while the tag editor is open, else null.
   const [tagAnchor, setTagAnchor] = React.useState(null);
   const [recreating, setRecreating] = React.useState(false);
   // null | 'offloading' | 'ending'
   const [busy, setBusy] = React.useState(null);
-  const toggleStar = (e) => {
-    e.stopPropagation();
-    const next = !starred;
-    setStarred(next);
-    setSessionIconPatch(s.hostName, s.id, { starred: next });
-  };
   const onHandoff = async (e) => {
     e.stopPropagation();
     try { const cmd = await getHandoff(s.hostName, s.id); await navigator.clipboard.writeText(cmd); } catch(err) { alert('handoff failed: ' + err.message); }
@@ -512,16 +509,15 @@ const FullSessionRow = ({ session: s, onOpen, allTags, onTagClick }) => {
         <div className="actions-cell">
           {offloaded ? (
             <React.Fragment>
+              <StarButton starred={starred} onClick={toggleStar} disabled={recreating} />
               <button className="action-btn primary" onClick={onRecreate} disabled={recreating}
                       title="Bring the tmux session back at its saved working directory and open it in a new tab">
                 {recreating ? 'Recreating…' : 'Recreate'}
               </button>
-              <button className="action-btn" onClick={onForget} disabled={recreating} title="Forget the saved working directory">Forget</button>
+              <button className="action-btn icon danger" onClick={onForget} disabled={recreating} data-tip="Forget it: drop the saved working directory" aria-label="Forget session"><IconClose size={14} /></button>
             </React.Fragment>
           ) : (<React.Fragment>
-          <button className={`action-btn icon star ${starred ? 'starred' : ''}`} onClick={toggleStar} disabled={!!busy} data-tip={starred ? 'Remove from favorites' : 'Add to favorites'} aria-label={starred ? 'Remove from favorites' : 'Add to favorites'}>
-            <IconStar size={14} fill={starred ? 'currentColor' : 'none'} />
-          </button>
+          <StarButton starred={starred} onClick={toggleStar} disabled={!!busy} />
           <button className="action-btn icon" onClick={onHandoff} disabled={!!busy} data-tip="Copy the SSH command to attach from your own terminal" aria-label="Copy SSH command">
             <IconCopy size={14} />
           </button>
@@ -540,4 +536,4 @@ const FullSessionRow = ({ session: s, onOpen, allTags, onTagClick }) => {
   );
 };
 
-Object.assign(window, { Sessions, FullSessionRow, KeepAwakeButton, OffloadedNote, TagChip });
+Object.assign(window, { Sessions, FullSessionRow, KeepAwakeButton, StarButton, OffloadedNote, TagChip });

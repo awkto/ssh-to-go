@@ -17,9 +17,11 @@ type Settings struct {
 	ShowPubKey      *bool  `json:"show_pub_key,omitempty"`
 	TabTitleFormat  string `json:"tab_title_format,omitempty"`
 	EnableMCP       bool   `json:"enable_mcp,omitempty"`
-	// DefaultHost is the host used by the one-off command exec API when a
-	// request omits "host". Empty means "no default" — exec then falls back
-	// to the sole host when exactly one is configured.
+	// DefaultHost is the host the New Session form opens on (web and app),
+	// and the one the one-off command exec API uses when a request omits
+	// "host". Empty means "no default": the forms then open on the most
+	// recently used host, and exec falls back to the sole host when exactly
+	// one is configured.
 	DefaultHost string `json:"default_host,omitempty"`
 	// ScrollbackLines is the tmux history-limit set on sessions ssh-to-go
 	// creates AND the browser emulator's scrollback target. 0 means "use

@@ -3,8 +3,31 @@
 const Hosts = ({ store, openNewSession }) => {
   const HOSTS = store.hosts;
   const [search, setSearch] = React.useState('');
-  const [addOpen, setAddOpen] = React.useState(false);
-  const filtered = HOSTS.filter(h => !search || h.fqdn.includes(search));
+  const [filter, setFilter] = React.useState('all');
+  // null when closed, 'new' to add, else the host being edited.
+  const [editing, setEditing] = React.useState(null);
+  const [syncing, setSyncing] = React.useState('');
+  const q = search.trim().toLowerCase();
+  const tests = {
+    all: () => true,
+    online: h => h.status === 'online',
+    sessions: h => h.sessions > 0,
+  };
+  const filtered = HOSTS.filter(h => tests[filter](h) && (!q || h.fqdn.toLowerCase().includes(q) || h.id.toLowerCase().includes(q)));
+  const seg = (id, label) => (
+    <button className={`seg-btn ${filter === id ? 'active' : ''}`} onClick={() => setFilter(id)}>{label} <span className="count">{HOSTS.filter(tests[id]).length}</span></button>
+  );
+  const sync = async (h) => {
+    setSyncing(h.id);
+    try { await scanHost(h.id); } catch (err) { alert(`sync ${h.id} failed: ${err.message}`); }
+    finally { setSyncing(''); }
+  };
+  const remove = async (h) => {
+    const saved = h.missingSessions.length;
+    if (!confirm(`Remove host "${h.id}"? Its running tmux sessions keep running, but ssh-to-go stops tracking them` +
+                 (saved ? ` and forgets ${saved} offloaded session${saved === 1 ? '' : 's'}, which can't be resumed afterwards.` : '.'))) return;
+    try { await deleteHost(h.id); } catch (err) { alert('remove failed: ' + err.message); }
+  };
   return (
     <div>
       <div className="page-head">
@@ -14,15 +37,15 @@ const Hosts = ({ store, openNewSession }) => {
         </div>
         <div className="page-actions">
           <Button variant="secondary" size="sm" icon={IconRefresh} onClick={() => scanAll().catch(err => alert(err.message))}>Sync all</Button>
-          <Button variant="primary" size="sm" icon={IconPlus} onClick={() => setAddOpen(true)}>Add host</Button>
+          <Button variant="primary" size="sm" icon={IconPlus} onClick={() => setEditing('new')}>Add host</Button>
         </div>
       </div>
 
       <div className="filter-bar">
         <div className="seg">
-          <button className="seg-btn active">All <span className="count">{HOSTS.length}</span></button>
-          <button className="seg-btn">Online <span className="count">{HOSTS.filter(h=>h.status==='online').length}</span></button>
-          <button className="seg-btn">With sessions <span className="count">{HOSTS.filter(h=>h.sessions>0).length}</span></button>
+          {seg('all', 'All')}
+          {seg('online', 'Online')}
+          {seg('sessions', 'With sessions')}
         </div>
         <div className="search-sm">
           <IconSearch size={13}/>
@@ -31,11 +54,11 @@ const Hosts = ({ store, openNewSession }) => {
       </div>
 
       <div className="panel">
-        <table className="tbl">
+        <table className="tbl host-tbl">
           <thead>
             <tr>
               <th style={{width:'28%'}}>Host (FQDN)</th>
-              <th>Sessions</th>
+              <th><span className="wide">Sessions</span><span className="narrow">Open</span></th>
               <th className="hide-mobile">Operating system</th>
               <th className="hide-mobile">Load (60s)</th>
               <th className="hide-mobile">CPU / MEM</th>
@@ -57,8 +80,8 @@ const Hosts = ({ store, openNewSession }) => {
                 </td>
                 <td>
                   {h.sessions > 0
-                    ? <Pill variant="accent">{h.sessions} sessions</Pill>
-                    : <span className="muted" style={{fontSize:12.5}}>No sessions</span>}
+                    ? <Pill variant="accent">{h.sessions}<span className="wide">&nbsp;sessions</span></Pill>
+                    : <span className="muted" style={{fontSize:12.5}}><span className="wide">No sessions</span><span className="narrow">0</span></span>}
                 </td>
                 <td className="hide-mobile"><OsChip os={h.os} kind={h.osKind} /></td>
                 <td className="hide-mobile">{h.cpu != null ? <Sparkline data={h.load} width={100} height={22} /> : <span className="subtle mono" style={{fontSize:11}}>—</span>}</td>
@@ -74,10 +97,10 @@ const Hosts = ({ store, openNewSession }) => {
                 <td className="muted mono hide-mobile" style={{fontSize:12}}>{h.lastSync}</td>
                 <td>
                   <div className="actions-cell">
-                    <button className="action-btn primary" onClick={openNewSession}>
-                      <IconPlus size={12}/>New session
-                    </button>
-                    <button className="action-btn" onClick={() => scanAll().catch(err => alert(err.message))} title="Re-scan this host"><IconRefresh size={12}/>Sync</button>
+                    <button className="action-btn icon primary" onClick={() => openNewSession(h.id)} data-tip="New session on this host" aria-label={`New session on ${h.id}`}><IconPlus size={14}/></button>
+                    <button className={`action-btn icon ${syncing === h.id ? 'busy' : ''}`} onClick={() => sync(h)} disabled={!!syncing} data-tip="Sync this host now" aria-label={`Sync ${h.id}`}><IconRefresh size={14}/></button>
+                    <button className="action-btn icon" onClick={() => setEditing(h)} data-tip="Edit host" aria-label={`Edit ${h.id}`}><IconEdit size={14}/></button>
+                    <button className="action-btn icon danger" onClick={() => remove(h)} data-tip="Remove host" aria-label={`Remove ${h.id}`}><IconClose size={14}/></button>
                   </div>
                 </td>
               </tr>
@@ -86,23 +109,27 @@ const Hosts = ({ store, openNewSession }) => {
         </table>
       </div>
 
-      {addOpen && <AddHostModal onClose={() => setAddOpen(false)} />}
+      {editing && <HostModal host={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
     </div>
   );
 };
 
-const AddHostModal = ({ onClose }) => {
-  const [name, setName] = React.useState('');
-  const [address, setAddress] = React.useState('');
-  const [port, setPort] = React.useState(22);
-  const [user, setUser] = React.useState('');
+// Adds a host, or edits `host` when given one. The name is the host's
+// identity (URLs, session records), so it can't change once added.
+const HostModal = ({ host, onClose }) => {
+  const cfg = (host && host._raw.config) || {};
+  const [name, setName] = React.useState(cfg.name || '');
+  const [address, setAddress] = React.useState(cfg.address || '');
+  const [port, setPort] = React.useState(cfg.port || 22);
+  const [user, setUser] = React.useState(cfg.user || '');
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState('');
   const submit = async (e) => {
     e.preventDefault();
     setErr(''); setBusy(true);
     try {
-      await addHost({ name: name || undefined, address, port: Number(port) || 22, user: user || undefined });
+      if (host) await updateHost(host.id, { address, port: Number(port) || 22, user });
+      else await addHost({ name: name || undefined, address, port: Number(port) || 22, user: user || undefined });
       onClose();
     } catch (ex) {
       setErr(ex.message || 'failed');
@@ -116,8 +143,8 @@ const AddHostModal = ({ onClose }) => {
         <div className="modal-head">
           <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', gap:12}}>
             <div>
-              <h3>Add host</h3>
-              <p>Register a target host for tmux sessions.</p>
+              <h3>{host ? 'Edit host' : 'Add host'}</h3>
+              <p>{host ? 'Change how ssh-to-go connects to this host.' : 'Register a target host for tmux sessions.'}</p>
             </div>
             <button className="icon-btn" onClick={onClose}><IconClose size={15}/></button>
           </div>
@@ -126,13 +153,13 @@ const AddHostModal = ({ onClose }) => {
           <div className="modal-body">
             <div className="field"><label>Address (host or IP)</label><input className="input mono" value={address} onChange={e=>setAddress(e.target.value)} placeholder="host.example.com" required autoFocus /></div>
             <div className="field"><label>Port</label><input className="input mono" type="number" value={port} onChange={e=>setPort(e.target.value)} /></div>
-            <div className="field"><label>User</label><input className="input mono" value={user} onChange={e=>setUser(e.target.value)} placeholder="leave empty to use default" /></div>
-            <div className="field"><label>Name</label><input className="input mono" value={name} onChange={e=>setName(e.target.value)} placeholder="defaults to address" /></div>
+            <div className="field"><label>User</label><input className="input mono" value={user} onChange={e=>setUser(e.target.value)} placeholder="leave empty to use default" required={!!host} /></div>
+            <div className="field"><label>Name</label><input className="input mono" value={name} onChange={e=>setName(e.target.value)} placeholder="defaults to address" disabled={!!host} /></div>
             {err && <div style={{color:'var(--err)', fontSize:12.5}}>{err}</div>}
           </div>
           <div className="modal-foot">
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
-            <Button variant="primary" type="submit" disabled={busy}>{busy ? 'Adding…' : 'Add host'}</Button>
+            <Button variant="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : host ? 'Save' : 'Add host'}</Button>
           </div>
         </form>
       </div>
@@ -140,4 +167,4 @@ const AddHostModal = ({ onClose }) => {
   );
 };
 
-Object.assign(window, { Hosts, AddHostModal });
+Object.assign(window, { Hosts, HostModal });

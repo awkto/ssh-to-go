@@ -6,7 +6,10 @@ const App = () => {
     return localStorage.getItem('sshtogo.view') || 'dashboard';
   });
   const [paletteOpen, setPaletteOpen] = React.useState(false);
-  const [newSessOpen, setNewSessOpen] = React.useState(false);
+  const [newSess, setNewSess] = React.useState(null);
+  const openNewSession = host => setNewSess({
+    host: host || ''
+  });
   const [tweaksOpen, setTweaksOpen] = React.useState(false);
   const [sessionFilter, setSessionFilter] = React.useState('all');
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
@@ -37,7 +40,7 @@ const App = () => {
         setPaletteOpen(p => !p);
       } else if ((e.metaKey || e.ctrlKey) && e.key === 'n') {
         e.preventDefault();
-        setNewSessOpen(true);
+        openNewSession();
       } else if (e.key === ',' && (e.metaKey || e.ctrlKey) && e.shiftKey) {
         e.preventDefault();
         setTweaksOpen(t => !t);
@@ -46,6 +49,7 @@ const App = () => {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');
   const openSession = s => openTerminal(s.hostName, s.id);
   const renderView = () => {
     switch (view) {
@@ -54,19 +58,19 @@ const App = () => {
           store: store,
           setView: navigate,
           openSession: openSession,
-          openNewSession: () => setNewSessOpen(true)
+          openNewSession: () => openNewSession()
         });
       case 'sessions':
         return React.createElement(Sessions, {
           store: store,
           openSession: openSession,
-          openNewSession: () => setNewSessOpen(true),
+          openNewSession: () => openNewSession(),
           initialFilter: sessionFilter
         });
       case 'hosts':
         return React.createElement(Hosts, {
           store: store,
-          openNewSession: () => setNewSessOpen(true)
+          openNewSession: openNewSession
         });
       case 'settings':
         return React.createElement(Settings, {
@@ -77,7 +81,7 @@ const App = () => {
           store: store,
           setView: navigate,
           openSession: openSession,
-          openNewSession: () => setNewSessOpen(true)
+          openNewSession: () => openNewSession()
         });
     }
   };
@@ -94,7 +98,8 @@ const App = () => {
     openTweaks: () => setTweaksOpen(true),
     sessionCount: store.sessions.length,
     hostCount: store.hosts.length,
-    activeCount: store.activeSessionCount,
+    waitingCount: store.sessions.filter(s => s.state === 'waiting').length,
+    workingCount: store.sessions.filter(s => s.state === 'working').length,
     favCount: favCount,
     version: store.raw.version,
     open: sidebarOpen
@@ -106,8 +111,8 @@ const App = () => {
   }, React.createElement(Topbar, {
     openPalette: () => setPaletteOpen(true),
     theme: theme,
-    toggleTheme: () => setTheme(theme === 'dark' ? 'light' : 'dark'),
-    openNewSession: () => setNewSessOpen(true),
+    toggleTheme: toggleTheme,
+    openNewSession: () => openNewSession(),
     openTweaks: () => setTweaksOpen(true),
     toggleSidebar: () => setSidebarOpen(o => !o)
   }), React.createElement("div", {
@@ -119,11 +124,13 @@ const App = () => {
       openSession(s);
       setPaletteOpen(false);
     },
-    setView: setView,
-    openNewSession: () => setNewSessOpen(true)
-  }), newSessOpen && React.createElement(NewSession, {
+    setView: navigate,
+    toggleTheme: toggleTheme,
+    openNewSession: () => openNewSession()
+  }), newSess && React.createElement(NewSession, {
     store: store,
-    onClose: () => setNewSessOpen(false)
+    initialHost: newSess.host,
+    onClose: () => setNewSess(null)
   }), tweaksOpen && React.createElement(Tweaks, {
     theme: theme,
     setTheme: setTheme,

@@ -558,11 +558,25 @@ a { color: inherit; text-decoration: none; }
   .tbl-fixed th:last-child { width: 140px; } /* 5×24, no gap, + 2×10 padding */
   .tbl-fixed .actions-cell { gap: 0; }
   .tbl-fixed .actions-cell .action-btn.icon { width: 24px; }
+  .tbl-fixed .actions-cell .action-btn.primary { padding: 3px 5px; }
   .tbl-fixed .cell-session { gap: 6px; }
   /* Reclaim horizontal space for the title on phones: tighter cell padding and
      drop the hover-only rename affordance (unreachable on touch anyway). */
   .tbl-fixed td, .tbl-fixed th { padding-left: 10px; padding-right: 10px; }
   .tbl-fixed .cell-session .rename-btn { display: none; }
+}
+/* Hosts table: same idea on phones. */
+.host-tbl .narrow { display: none; }
+@container (max-width: 520px) {
+  .host-tbl { table-layout: fixed; }
+  .host-tbl .wide { display: none; }
+  .host-tbl .narrow { display: inline; }
+  .host-tbl th, .host-tbl td { padding-left: 10px; padding-right: 10px; overflow: hidden; text-overflow: ellipsis; }
+  .host-tbl th:first-child { width: auto !important; }
+  .host-tbl th:nth-child(2) { width: 66px; }
+  .host-tbl th:last-child { width: 116px; }
+  .host-tbl .actions-cell { gap: 0; }
+  .host-tbl .actions-cell .action-btn.icon { width: 24px; }
 }
 .cell-session .icon-bg {
   width: 22px; height: 22px;
@@ -1339,6 +1353,19 @@ a { color: inherit; text-decoration: none; }
 }
 .ns-flag.on svg { color: var(--accent); }
 
+.ns-presets { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ns-danger {
+  display: inline-flex; align-items: center; gap: 7px;
+  margin-left: auto;
+  font-size: 12.5px; font-weight: 500;
+  white-space: nowrap;
+  color: var(--fg-subtle);
+  cursor: pointer;
+}
+.ns-danger input { margin: 0; accent-color: var(--err); cursor: inherit; }
+.ns-danger.on { color: var(--err); }
+.ns-danger.off { opacity: 0.5; cursor: not-allowed; }
+
 /* Segmented control plus a live preview of what it means. */
 .ns-control {
   display: flex; align-items: stretch;
@@ -1561,8 +1588,8 @@ a { color: inherit; text-decoration: none; }
 .sort-opt svg { flex-shrink: 0; }
 
 /* Grid 2-col */
-.grid-2 { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
-@media (max-width: 1200px) { .grid-2 { grid-template-columns: 1fr; } }
+.grid-2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 1200px) { .grid-2 { grid-template-columns: minmax(0, 1fr); } }
 
 /* Activity feed */
 .feed { display: flex; flex-direction: column; }
@@ -1651,6 +1678,15 @@ a { color: inherit; text-decoration: none; }
   border-bottom: 1px solid var(--hairline);
 }
 .setting-row:last-child { border-bottom: 0; }
+/* Phones: field under its label, instead of a 60px sliver beside it. */
+@media (max-width: 640px) {
+  .setting-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .panel-head { flex-wrap: wrap; }
+  .panel-head > .row { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+  .panel-head .seg { max-width: 100%; overflow-x: auto; }
+  .key-card > div { min-width: 0; }
+  .key-fp { overflow-wrap: anywhere; }
+}
 .setting-label h4 { margin: 0 0 3px; font-size: 13.5px; font-weight: 500; }
 .setting-label p { margin: 0; color: var(--fg-subtle); font-size: 12px; line-height: 1.5; }
 
@@ -1762,7 +1798,7 @@ a { color: inherit; text-decoration: none; }
   .stats-grid { grid-template-columns: repeat(2, 1fr); }
 
   /* Dashboard's 2-col layout becomes single column. */
-  .grid-2 { grid-template-columns: 1fr; }
+  .grid-2 { grid-template-columns: minmax(0, 1fr); }
 
   /* Tables: hide secondary columns so the essentials read cleanly. */
   .tbl th.hide-mobile, .tbl td.hide-mobile { display: none; }

@@ -3,6 +3,7 @@ const Palette = ({
   onClose,
   onOpenSession,
   setView,
+  toggleTheme,
   openNewSession
 }) => {
   const [q, setQ] = React.useState('');
@@ -78,10 +79,9 @@ const Palette = ({
     }, {
       kind: 'action',
       title: 'Toggle theme',
-      sub: '⇧⌘L',
       icon: IconMoon,
       action: () => {
-        document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+        toggleTheme();
         onClose();
       }
     }].filter(a => !q || a.title.toLowerCase().includes(ql));

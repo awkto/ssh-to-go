@@ -205,9 +205,6 @@ function adaptKeypairs() {
     _raw: k
   }));
 }
-function activeSessionCount() {
-  return STORE.sessions.filter(s => s.session && s.session.attached).length;
-}
 function timeAgo(d) {
   const diff = Math.max(0, Date.now() - d.getTime());
   const s = Math.floor(diff / 1000);
@@ -253,7 +250,6 @@ function useStore() {
     recentCommands: STORE.recentCommands,
     loading: STORE.loading,
     error: STORE.error,
-    activeSessionCount: activeSessionCount(),
     refresh,
     raw: STORE
   };
@@ -357,6 +353,24 @@ async function setSessionIconPatch(hostName, sessionName, patch) {
   STORE.icons[`${hostName}:${sessionName}`] = next;
   notify();
 }
+function useSessionFlag(session, value, key) {
+  const [on, setOn] = React.useState(!!value);
+  React.useEffect(() => {
+    setOn(!!value);
+  }, [value]);
+  const toggle = e => {
+    e.stopPropagation();
+    const next = !on;
+    setOn(next);
+    setSessionIconPatch(session.hostName, session.id, {
+      [key]: next
+    }).catch(err => {
+      setOn(!next);
+      alert('saving failed: ' + err.message);
+    });
+  };
+  return [on, toggle];
+}
 function tagCounts(sessions) {
   const counts = {};
   for (const s of sessions) for (const t of s.tags || []) counts[t] = (counts[t] || 0) + 1;
@@ -373,14 +387,19 @@ async function setSessionTags(hostName, sessionName, tags) {
   const key = `${hostName}:${sessionName}`;
   const r = await authFetch(`/api/hosts/${encodeURIComponent(hostName)}/sessions/${encodeURIComponent(sessionName)}/tags`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json'
+    },
     body: JSON.stringify({
       tags: clean
     })
   });
   if (!r.ok) throw new Error(await r.text());
   const saved = (await r.json()).tags || [];
-  STORE.icons[key] = { ...(STORE.icons[key] || {}), tags: saved };
+  STORE.icons[key] = {
+    ...(STORE.icons[key] || {}),
+    tags: saved
+  };
   notify();
   if (clean.some(t => !(t in STORE.tagColors))) {
     try {
@@ -416,6 +435,43 @@ async function addHost(payload) {
   });
   if (!r.ok) throw new Error(await r.text());
   await refresh();
+}
+async function updateHost(hostName, patch) {
+  const h = STORE.hosts.find(x => x.config && x.config.name === hostName);
+  const c = h && h.config || {};
+  const r = await authFetch(`/api/hosts/${encodeURIComponent(hostName)}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      address: c.address,
+      port: c.port,
+      user: c.user,
+      key_name: c.key_name,
+      os: c.os,
+      icon: c.icon,
+      icon_color: c.icon_color,
+      ...patch
+    })
+  });
+  if (!r.ok) throw new Error(await r.text());
+  await refresh();
+}
+async function deleteHost(hostName) {
+  const r = await authFetch(`/api/hosts/${encodeURIComponent(hostName)}`, {
+    method: 'DELETE'
+  });
+  if (!r.ok) throw new Error(await r.text());
+  await refresh();
+}
+async function scanHost(hostName) {
+  const r = await authFetch(`/api/hosts/${encodeURIComponent(hostName)}/scan`, {
+    method: 'POST'
+  });
+  const err = r.ok ? null : await r.text();
+  await refresh();
+  if (err) throw new Error(err);
 }
 async function scanAll() {
   const r = await authFetch('/api/scan', {
@@ -454,7 +510,11 @@ Object.assign(window, {
   tagCounts,
   normalizeTag,
   addHost,
+  updateHost,
+  deleteHost,
+  scanHost,
   scanAll,
+  useSessionFlag,
   openTerminal,
   terminalURL,
   timeAgo,

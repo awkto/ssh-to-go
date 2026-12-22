@@ -119,6 +119,17 @@ const IconExternalLink = (p) => ic(<>
   <line x1="10" y1="14" x2="21" y2="3"/>
 </>, p);
 
+const IconLogout = (p) => ic(<>
+  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+  <polyline points="16 17 21 12 16 7"/>
+  <line x1="21" y1="12" x2="9" y2="12"/>
+</>, p);
+
+const IconSliders = (p) => ic(<>
+  <line x1="4" y1="7" x2="13" y2="7"/><line x1="19" y1="7" x2="20" y2="7"/><circle cx="16" cy="7" r="2.5"/>
+  <line x1="4" y1="17" x2="5" y2="17"/><line x1="11" y1="17" x2="20" y2="17"/><circle cx="8" cy="17" r="2.5"/>
+</>, p);
+
 const IconCpu = (p) => ic(<>
   <rect x="4" y="4" width="16" height="16" rx="2"/>
   <rect x="9" y="9" width="6" height="6"/>
@@ -254,7 +265,7 @@ Object.assign(window, {
   IconDashboard, IconTerminal, IconServer, IconSettings, IconGlobe, IconCheck, IconStar,
   IconSearch, IconMoon, IconSun, IconPlus, IconFilter, IconShield, IconKey, IconEdit,
   IconClose, IconMore, IconCopy, IconArrowRight, IconExternalLink, IconCpu, IconActivity,
-  IconUsers, IconQr, IconTag, IconPlay, IconStop, IconChevronDown, IconChevronUp,
+  IconLogout, IconSliders, IconUsers, IconQr, IconTag, IconPlay, IconStop, IconChevronDown, IconChevronUp,
   IconCommand, IconRefresh, IconClock, IconLink, IconSend,
   SessIcon, Sparkline, BrandMark, OsChip,
 });

@@ -131,8 +131,10 @@ as success), or `gone` (job dir no longer on the host). Output is returned as
 separate `stdout`/`stderr`, capped at 256 KB per stream by default, with
 `stdout_bytes`/`stderr_bytes` totals and a `truncated` flag.
 
-Set a default host for host-less requests under **Settings → default host**
-(`default_host` in `settings.json`).
+Set a default host for host-less requests under **Settings → Default host**
+(`default_host` in `settings.json`). The New Session form opens on the same
+host; left at "Most recently used", it opens on the host you last created a
+session on.
 
 ### Session Tags
 
