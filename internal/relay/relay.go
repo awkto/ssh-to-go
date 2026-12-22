@@ -141,14 +141,14 @@ func RelayWithOptions(ctx context.Context, ws *websocket.Conn, address, user, ke
 		cmd = fmt.Sprintf(
 			`printf '%%s\x00' "$(tty)"; `+
 				`tmux has-session -t %q 2>/dev/null || tmux %snew-session -d -s %q; `+
-				`tmux capture-pane -p -e -S -5000 -E -1 -t %q 2>/dev/null; `+
+				`tmux -u capture-pane -p -e -S -5000 -E -1 -t %q 2>/dev/null; `+
 				`printf '\x1b[0m'; `+
-				`exec tmux %snew-session -A -s %q \; set-option window-size %s`,
+				`exec tmux -u %snew-session -A -s %q \; set-option window-size %s`,
 			sessionName, histInline, sessionName, sessionName, histInline, sessionName, windowSize,
 		)
 	} else {
 		cmd = fmt.Sprintf(
-			`printf '%%s\x00' "$(tty)"; exec tmux %snew-session -A -s %q \; set-option window-size %s%s`,
+			`printf '%%s\x00' "$(tty)"; exec tmux -u %snew-session -A -s %q \; set-option window-size %s%s`,
 			histInline, sessionName, windowSize, mouseOpt,
 		)
 	}
@@ -356,5 +356,5 @@ func PipeIO(ctx context.Context, client *ssh.Client, sessionName string, r io.Re
 
 func nativeAttach(name string) string {
 	target := "'=" + strings.ReplaceAll(name, "'", "'\\''") + "'"
-	return `printf '%s\000' "$(tty)"; exec tmux attach-session -t ` + target
+	return `printf '%s\000' "$(tty)"; exec tmux -u attach-session -t ` + target
 }

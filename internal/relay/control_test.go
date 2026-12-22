@@ -218,6 +218,28 @@ func TestParserRepaintSequence(t *testing.T) {
 	}
 }
 
+// The capture of a pane whose cursor waits on an empty row must end on that
+// row, or the next live line is glued to the last captured one (issue #120).
+func TestParserHistorySeam(t *testing.T) {
+	for _, tc := range []struct{ name, seam, want string }{
+		{"cursor on the empty row after the output", "0,2,5,0", "one\r\ntwo\r\n\x1b[0m\x1b[1G"},
+		{"cursor further down and indented", "3,3,5,0", "one\r\ntwo\r\n\r\n\x1b[0m\x1b[4G"},
+		{"cursor behind the last text", "3,1,5,0", "one\r\ntwo\x1b[0m"},
+		{"fullscreen app", "0,2,5,1", "one\r\ntwo\x1b[0m"},
+		{"unknown", "", "one\r\ntwo\x1b[0m"},
+	} {
+		var got []byte
+		p := &controlParser{emit: func(b []byte) { got = append(got, b...) }}
+		p.pushCmd(cmdSeam)
+		p.pushCmd(cmdHistory)
+		feed(p, "%begin 1 1 0", tc.seam, "%end 1 1 0")
+		feed(p, "%begin 1 2 0", "one", "two", "", "", "", "%end 1 2 0")
+		if string(got) != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestParserHistoryEmptySession(t *testing.T) {
 	p := &controlParser{emit: func(b []byte) { t.Errorf("empty capture emitted: %q", b) }}
 	p.pushCmd(cmdHistory)

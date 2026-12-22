@@ -27,7 +27,7 @@ func TestParseScreens(t *testing.T) {
 // through a real one with tmux stubbed out.
 func TestScreensCmdQuoting(t *testing.T) {
 	names := []string{"it's; echo pwned", "$(echo pwned)", "plain"}
-	stub := `tmux() { if [ "$1" = capture-pane ]; then printf '%s\n' "$4"; fi; }; `
+	stub := `tmux() { if [ "$2" = capture-pane ]; then printf '%s\n' "$5"; fi; }; `
 	out, err := exec.Command("sh", "-c", stub+screensCmd(names)).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)

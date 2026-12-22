@@ -1246,7 +1246,7 @@ func (s *Server) tmuxSession(hostArg, session string) (client *ssh.Client, targe
 // tmux emits plain text, so colour is "stripped" simply by not requesting it.
 func capturePane(client *ssh.Client, target string, ansi, joinWrapped bool, scrollback int) (string, error) {
 	var b strings.Builder
-	b.WriteString("tmux capture-pane -p")
+	b.WriteString("tmux -u capture-pane -p")
 	if ansi {
 		b.WriteString(" -e")
 	}

@@ -34,7 +34,7 @@ func screensCmd(names []string) string {
 	var b strings.Builder
 	for i, n := range names {
 		t := shellSingleQuote("=" + n + ":")
-		fmt.Fprintf(&b, "tmux has-session -t %s 2>/dev/null && printf '\\036%d\\n' && tmux capture-pane -p -t %s 2>/dev/null; ", t, i, t)
+		fmt.Fprintf(&b, "tmux has-session -t %s 2>/dev/null && printf '\\036%d\\n' && tmux -u capture-pane -p -t %s 2>/dev/null; ", t, i, t)
 	}
 	b.WriteString("true")
 	return b.String()

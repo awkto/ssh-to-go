@@ -33,8 +33,10 @@ func (m *Manager) ListSessions(client *ssh.Client) ([]Session, error) {
 	// One round trip: the session list, then the host clock and every
 	// pane's output time and foreground command for Session.Classify.
 	// The pane half is best-effort; if it fails the sessions still list.
+	// -u: without it tmux prints "_" for tabs and non-ASCII text on hosts
+	// that have no UTF-8 locale, and nothing here would parse.
 	out, err := sshutil.Exec(client, fmt.Sprintf(
-		"tmux list-sessions -F '%s' && { echo %s; date +%%s; tmux list-panes -a -F '%s' 2>/dev/null; echo %s; ps -A -o pid=,pgid=,tpgid= 2>/dev/null; true; }",
+		"tmux -u list-sessions -F '%s' && { echo %s; date +%%s; tmux -u list-panes -a -F '%s' 2>/dev/null; echo %s; ps -A -o pid=,pgid=,tpgid= 2>/dev/null; true; }",
 		ListFormat, paneMarker, PaneFormat, procMarker))
 	if err != nil {
 		// No tmux server running or no sessions is not an error — just empty
@@ -241,7 +243,7 @@ func parseWxH(s string) (int, int, bool) {
 
 // SessionCwd returns the current working directory of the active pane in a session.
 func (m *Manager) SessionCwd(client *ssh.Client, name string) (string, error) {
-	out, err := sshutil.Exec(client, fmt.Sprintf("tmux display-message -t %q -p '#{pane_current_path}'", name))
+	out, err := sshutil.Exec(client, fmt.Sprintf("tmux -u display-message -t %q -p '#{pane_current_path}'", name))
 	if err != nil {
 		return "", fmt.Errorf("get cwd for %q: %w", name, err)
 	}
@@ -264,7 +266,7 @@ var shellCommands = map[string]bool{
 // the poll and this call) reports not-quiet, so the caller leaves it alone.
 func (m *Manager) SessionQuiet(client *ssh.Client, name string) (bool, error) {
 	// -s covers all windows in the session, not just the current one.
-	out, err := sshutil.Exec(client, fmt.Sprintf("tmux list-panes -s -t %q -F '#{pane_current_command}'", name))
+	out, err := sshutil.Exec(client, fmt.Sprintf("tmux -u list-panes -s -t %q -F '#{pane_current_command}'", name))
 	if err != nil {
 		return false, fmt.Errorf("list panes for %q: %w", name, err)
 	}
@@ -319,7 +321,7 @@ func (m *Manager) ListClients(client *ssh.Client, sessionName string) ([]Client,
 	// client_name is the tty path for terminal clients and a synthetic
 	// "client-<pid>" for tty-less control-mode clients; detach-client -t
 	// accepts either, so it works as the universal client identifier.
-	out, err := sshutil.Exec(client, fmt.Sprintf("tmux list-clients -t %q -F '#{client_name}\t#{client_session}\t#{client_width}\t#{client_height}'", sessionName))
+	out, err := sshutil.Exec(client, fmt.Sprintf("tmux -u list-clients -t %q -F '#{client_name}\t#{client_session}\t#{client_width}\t#{client_height}'", sessionName))
 	if err != nil {
 		errStr := err.Error()
 		if strings.Contains(errStr, "no clients") || strings.Contains(errStr, "no server running") {

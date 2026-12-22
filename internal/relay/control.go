@@ -51,6 +51,7 @@ const (
 	cmdMeta                          // display-message reply: "<client_name>,<pane_id>"
 	cmdPane                          // display-message reply: "<pane_id>" (active window changed)
 	cmdAlt                           // display-message reply: "<alternate_on>,<mouse flags...>" (0/1 each)
+	cmdSeam                          // display-message reply: "<cursor_x>,<cursor_y>,<pane_height>,<alternate_on>", right before cmdHistory
 	cmdHistory                       // capture-pane reply: scrollback prefill
 	cmdRepaint                       // capture-pane reply: visible-frame repaint after a foreign resize
 	cmdCursor                        // display-message reply: "<cursor_x>,<cursor_y>" for repaint
@@ -75,6 +76,10 @@ type controlParser struct {
 	historyDone bool
 	// paneID is the active pane whose %output we forward ("" = forward all).
 	paneID string
+	// Where the cursor was at the history capture: its column and how many
+	// pane rows lie below it. Not known for fullscreen apps.
+	seamKnown          bool
+	seamCol, seamBelow int
 
 	emit            func(data []byte)       // terminal bytes for the browser
 	onMeta          func(clientName string) // client_name learned (may be "")
@@ -226,6 +231,17 @@ func isBlockEnd(line, blockTime, blockNum string) bool {
 func (p *controlParser) dispatchBlock(isErr bool) {
 	lines := p.blockLines
 	switch p.blockKind {
+	case cmdSeam:
+		p.seamKnown = false
+		if isErr || len(lines) == 0 {
+			return
+		}
+		var cx, cy, height, alt int
+		// A fullscreen app positions its cursor itself.
+		if n, _ := fmt.Sscanf(strings.TrimSpace(lines[0]), "%d,%d,%d,%d", &cx, &cy, &height, &alt); n == 4 && alt == 0 && cy < height {
+			p.seamKnown, p.seamCol, p.seamBelow = true, cx, height-1-cy
+		}
+
 	case cmdHistory:
 		p.openOutput()
 		if isErr {
@@ -238,10 +254,20 @@ func (p *controlParser) dispatchBlock(isErr bool) {
 		for end > 0 && strings.TrimRight(lines[end-1], " ") == "" {
 			end--
 		}
+		// Output that ended in a newline left the cursor on an empty row.
+		// Keep the rows down to it, or the next live line is glued to the
+		// last captured one.
+		onEmptyRow := false
+		if row := len(lines) - 1 - p.seamBelow; p.seamKnown && row >= end {
+			end, onEmptyRow = row+1, true
+		}
 		if end == 0 {
 			return
 		}
 		payload := strings.Join(lines[:end], "\r\n") + "\x1b[0m"
+		if onEmptyRow {
+			payload += fmt.Sprintf("\x1b[%dG", p.seamCol+1)
+		}
 		if p.emit != nil {
 			p.emit([]byte(payload))
 		}
@@ -470,7 +496,7 @@ func relayControlMode(ctx context.Context, ws *websocket.Conn, client *ssh.Clien
 			q, historyLimit, q))
 	}
 
-	cmd := fmt.Sprintf(`exec tmux -C new-session -A -s %q`, sessionName)
+	cmd := fmt.Sprintf(`exec tmux -u -C new-session -A -s %q`, sessionName)
 	if err := session.Start(cmd); err != nil {
 		return fmt.Errorf("start tmux -C: %w", err)
 	}
@@ -584,7 +610,10 @@ func relayControlMode(ctx context.Context, ws *websocket.Conn, client *ssh.Clien
 	// mouse-mode flags ride along so a running TUI's mouse tracking is
 	// re-asserted on the client as well.
 	sendCmd(cmdAlt, fmt.Sprintf(`display-message -p -t %s "#{alternate_on},#{mouse_standard_flag},#{mouse_button_flag},#{mouse_all_flag},#{mouse_sgr_flag},#{mouse_utf8_flag}"`, target))
-	sendCmd(cmdHistory, fmt.Sprintf("capture-pane -p -e -J -S - -E - -t %s", target))
+	// One command line, so no output can come between the cursor position and
+	// the capture. Each command still gets its own reply block.
+	parser.pushCmd(cmdSeam)
+	sendCmd(cmdHistory, fmt.Sprintf(`display-message -p -t %s "#{cursor_x},#{cursor_y},#{pane_height},#{alternate_on}" ; capture-pane -p -e -J -S - -E - -t %s`, target, target))
 
 	var wg sync.WaitGroup
 
