@@ -18,12 +18,13 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
@@ -94,6 +95,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -228,11 +230,18 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
         opened.close(profile.id, ref)
     }
 
-    // 0 = terminal fills the screen, 1 = card with the open sessions behind it.
+    // 0 = terminal fills the screen, 1 = only its title bar is left at the
+    // bottom, under the open sessions. It never rests in between.
     var pull by remember { mutableFloatStateOf(0f) }
     var pullJob by remember { mutableStateOf<Job?>(null) }
     var overview by rememberSaveable { mutableStateOf(false) }
     var height by remember { mutableFloatStateOf(1f) }
+    var headerPx by remember { mutableFloatStateOf(0f) }
+    val statusBarPx by rememberUpdatedState(WindowInsets.statusBars.getTop(LocalDensity.current))
+    val navBarPx by rememberUpdatedState(WindowInsets.navigationBars.getBottom(LocalDensity.current))
+    // How much of the terminal stays visible when it is all the way down.
+    fun peekPx() = (headerPx - statusBarPx) * CARD_SCALE + navBarPx
+    fun travelPx() = (height - peekPx()).coerceAtLeast(1f)
     val imm = remember { context.getSystemService(InputMethodManager::class.java) }
     fun hideKeyboard() {
         holders[current]?.client?.view?.let { imm.hideSoftInputFromWindow(it.windowToken, 0) }
@@ -255,26 +264,34 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
         var travel = 0f
         var startAt = 0L
         var lastAt = 0L
+        var dragging = false
+        val flickPx = 500.dp.toPx()
         fun finish() {
-            val v = flickSpeed(velocity.calculateVelocity().y, travel, lastAt - startAt) / (height * CARD_TRAVEL)
+            dragging = false
+            val v = flickSpeed(velocity.calculateVelocity().y, travel, lastAt - startAt)
             // A flick decides by its direction, a slow drag by covering a
-            // quarter of the way from where it started.
-            settlePull(open = if (abs(v) > 1f) v > 0 else pull > if (overview) 0.75f else 0.25f, velocity = v)
+            // fifth of the way from where it started.
+            settlePull(open = if (abs(v) > flickPx) v > 0 else pull > if (overview) 0.8f else 0.2f, velocity = v / travelPx())
         }
-        detectVerticalDragGestures(
-            onDragStart = { pullJob?.cancel(); velocity.resetTracking(); travel = 0f; startAt = 0L },
-            onDragEnd = ::finish,
-            onDragCancel = ::finish,
-        ) { change, dy ->
-            change.consume()
-            pull = (pull + dy / (height * CARD_TRAVEL)).coerceIn(0f, 1f)
-            change.historical.forEach {
-                velocity.addPosition(it.uptimeMillis, Offset(0f, travel + it.position.y - change.previousPosition.y))
+        try {
+            detectVerticalDragGestures(
+                onDragStart = { dragging = true; pullJob?.cancel(); velocity.resetTracking(); travel = 0f; startAt = 0L },
+                onDragEnd = ::finish,
+                onDragCancel = ::finish,
+            ) { change, dy ->
+                change.consume()
+                pull = (pull + dy / travelPx()).coerceIn(0f, 1f)
+                change.historical.forEach {
+                    velocity.addPosition(it.uptimeMillis, Offset(0f, travel + it.position.y - change.previousPosition.y))
+                }
+                travel += dy
+                if (startAt == 0L) startAt = change.previousUptimeMillis
+                lastAt = change.uptimeMillis
+                velocity.addPosition(change.uptimeMillis, Offset(0f, travel))
             }
-            travel += dy
-            if (startAt == 0L) startAt = change.previousUptimeMillis
-            lastAt = change.uptimeMillis
-            velocity.addPosition(change.uptimeMillis, Offset(0f, travel))
+        } finally {
+            // What was being dragged left the screen mid-gesture.
+            if (dragging) finish()
         }
     }
 
@@ -316,12 +333,12 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
                 onPick = { ref -> if (ref != current) showNow(ref); settlePull(open = false) },
                 onClose = { drop(it) },
                 onAll = onBack,
+                bottomSpace = with(LocalDensity.current) { peekPx().toDp() } + 16.dp,
                 modifier = Modifier.graphicsLayer { alpha = 0.3f + 0.7f * pull },
             )
         }
 
         val gapPx = with(LocalDensity.current) { 16.dp.toPx() }
-        val statusBarPx = WindowInsets.statusBars.getTop(LocalDensity.current)
         val flickPx = with(LocalDensity.current) { 500.dp.toPx() }
         Column(
             Modifier
@@ -335,7 +352,7 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
                     scaleY = scale
                     // The card leaves out the strip behind the status bar.
                     val cut = statusBarPx * pull
-                    translationY = height * CARD_TRAVEL * pull - cut * scale
+                    translationY = travelPx() * pull - cut * scale
                     shape = CardShape(cut, 28.dp.toPx() * pull)
                     clip = pull > 0f
                 }
@@ -424,7 +441,7 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
                             Modifier.fillMaxSize().graphicsLayer { translationX = drag.offset + place * drag.pageWidth },
                         ) {
                             TerminalHeader(
-                                ref, list.indexOf(ref) + 1, list.size, dragPull,
+                                ref, list.indexOf(ref) + 1, list.size, dragPull.onSizeChanged { headerPx = it.height.toFloat() },
                                 onTitle = { settlePull(open = true) },
                                 onBack = onBack,
                                 onText = { textMenu = true },
@@ -454,10 +471,19 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
             )
         }
 
+        if (pull > 0.8f) {
+            // Behind the system's navigation bar: no cut-off terminal lines.
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth(CARD_SCALE)
+                    .height(with(LocalDensity.current) { navBarPx.toDp() })
+                    .graphicsLayer { alpha = (pull - 0.8f) * 5f }
+                    .background(MaterialTheme.colorScheme.surfaceContainer),
+            )
+        }
         if (overview) {
             // Over the card, so touches on it bring it back instead of
             // reaching the terminal.
-            val top = with(LocalDensity.current) { (height * CARD_TRAVEL).toDp() }
+            val top = with(LocalDensity.current) { travelPx().toDp() }
             Box(
                 Modifier.padding(top = top).fillMaxSize().then(dragPull)
                     .pointerInput(Unit) { detectTapGestures { settlePull(open = false) } },
@@ -474,9 +500,8 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
 private fun flickSpeed(tracked: Float, travel: Float, ms: Long): Float =
     if (tracked != 0f || ms !in 1..250) tracked else travel * 1000 / ms
 
-/** How far down, as a part of the screen height, and how small the card goes. */
-private const val CARD_TRAVEL = 0.5f
-private const val CARD_SCALE = 0.86f
+/** How small the terminal gets on its way down. */
+private const val CARD_SCALE = 0.92f
 
 /** A rounded rectangle that starts [cut] px below the top. */
 private class CardShape(private val cut: Float, private val radius: Float) : Shape {
@@ -532,6 +557,7 @@ private fun OpenSessions(
     onPick: (SessionRef) -> Unit,
     onClose: (SessionRef) -> Unit,
     onAll: () -> Unit,
+    bottomSpace: Dp,
     modifier: Modifier = Modifier,
 ) {
     PollWhileVisible(vm)
@@ -540,12 +566,12 @@ private fun OpenSessions(
     val items: Map<SessionRef, SessionItem> = remember(state) { state.items.associateBy { it.ref } }
     val manyHosts = list.map { it.host }.distinct().size > 1
 
-    Column(modifier.fillMaxWidth().fillMaxHeight(CARD_TRAVEL).statusBarsPadding()) {
+    Column(modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Open sessions", fontSize = 21.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             TextButton(onClick = onAll) { Text("All sessions", color = statusColors.link) }
         }
-        LazyColumn {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = bottomSpace)) {
             items(list, key = { "${it.host}/${it.name}" }) { ref ->
                 val item = items[ref]
                 Row(
