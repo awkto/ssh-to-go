@@ -45,7 +45,7 @@ func TestPasteCmdsRoundTrip(t *testing.T) {
 		if out, err := tm("source-file", f); err != nil {
 			t.Fatalf("%q: set-buffer failed: %v %s", in, err, out)
 		}
-		got, err := tm("show-buffer", "-b", "ssh-to-go-paste")
+		got, err := tm("show-buffer", "-b", strings.Fields(cmds[0])[2])
 		if err != nil {
 			t.Fatalf("%q: show-buffer: %v %s", in, err, got)
 		}

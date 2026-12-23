@@ -3,8 +3,10 @@ package sshutil
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -128,4 +130,21 @@ func WaitPort(address string, timeout time.Duration) error {
 	}
 	conn.Close()
 	return nil
+}
+
+// ExecStream is ExecInput for input too large to hold in memory. stderr is
+// returned separately so callers can show the host's own message.
+func ExecStream(client *ssh.Client, cmd string, input io.Reader) (stdout, stderr string, err error) {
+	session, err := client.NewSession()
+	if err != nil {
+		return "", "", fmt.Errorf("new session: %w", err)
+	}
+	defer session.Close()
+
+	var out, errOut bytes.Buffer
+	session.Stdin = input
+	session.Stdout = &out
+	session.Stderr = &errOut
+	err = session.Run(cmd)
+	return out.String(), strings.TrimSpace(errOut.String()), err
 }

@@ -447,7 +447,7 @@ func pasteCmds(target, text string) []string {
 	if b.Len() == 0 {
 		return nil
 	}
-	const buf = "ssh-to-go-paste"
+	buf := PasteBufferName()
 	return []string{
 		fmt.Sprintf(`set-buffer -b %s -- "%s"`, buf, b.String()),
 		fmt.Sprintf("paste-buffer -p -d -b %s -t %s", buf, target),

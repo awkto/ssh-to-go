@@ -94,6 +94,12 @@ func NewRouter(rc RouterConfig) http.Handler {
 	// which the client then pastes into the terminal. See paste.go.
 	mux.HandleFunc("POST /api/hosts/{host}/paste-image", handlers.PasteImage)
 
+	// File drop: save files in the session's directory and paste their
+	// paths. See files.go.
+	mux.HandleFunc("GET /api/hosts/{host}/sessions/{session}/drop-target", handlers.DropTarget)
+	mux.HandleFunc("POST /api/hosts/{host}/sessions/{session}/files", handlers.UploadFile)
+	mux.HandleFunc("POST /api/hosts/{host}/sessions/{session}/insert-path", handlers.InsertPath)
+
 	// One-off command execution (async jobs). Lets users and other apps —
 	// including LLM agents — run a shell command on a host and poll for
 	// status/exit code/output by id.

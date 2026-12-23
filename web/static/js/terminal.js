@@ -1548,11 +1548,18 @@ function initTerminal(host, session) {
     // hidden textarea, which would otherwise paste nothing.
     //
     // An image is skipped when preferText says the text is the point.
-    // (Dropped files often carry a text/plain path too, so the drop
-    // handler doesn't check.)
     container.addEventListener("paste", function (e) {
         const cd = e.clipboardData;
         const imgs = cd && !preferText(cd) ? imageFiles(cd) : [];
+        if (cd && cd.files.length && !imgs.length && !preferText(cd)) {
+            // Files copied in a file manager: same as dropping them.
+            clearTimeout(ctrlVPending);
+            ctrlVPending = null;
+            e.preventDefault();
+            e.stopPropagation();
+            fileDrop.send(cd.files);
+            return;
+        }
         if (!imgs.length && cd && !cd.getData("text/plain") && !ctrlVPending) {
             // Nothing xterm can paste either: say what was there instead
             // of silently doing nothing.
@@ -1607,15 +1614,15 @@ function initTerminal(host, session) {
         });
     }
 
-    container.addEventListener("dragover", function (e) {
-        if (e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files")) e.preventDefault();
+    // Dropped and picked files, images included, go to the session's
+    // directory. See filedrop.js.
+    const fileDrop = window.initFileDrop({
+        host: host,
+        session: function () { return session; },
+        term: term,
+        copy: clipCopy,
     });
-    container.addEventListener("drop", async function (e) {
-        const imgs = imageFiles(e.dataTransfer);
-        if (!imgs.length) return;
-        e.preventDefault();
-        for (const img of imgs) await pasteImage(img);
-    });
+    document.getElementById("upload-btn").addEventListener("click", function () { fileDrop.pick(); });
 
     // Right-click context menu: Copy / Copy Link / Paste
     const ctxMenu = document.createElement("div");
