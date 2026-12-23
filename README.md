@@ -158,6 +158,16 @@ sessions) after its last session drops it, until it is deleted. MCP tools: `list
 `get_session_tags`, `tag_session`, `untag_session`, `create_tag`, `update_tag`,
 `delete_tag`, plus a `tags` argument on `create_session`.
 
+### Dropping files on the web terminal
+
+Drop files anywhere on the terminal page, or use **Upload files…** in its menu. They are saved in
+the session's current directory (existing files are never replaced) and their path is pasted at the
+cursor; images are pasted so that agents attach them. Nothing is sent until you press Enter. If the
+program in front is neither an agent nor a shell, you get an **Insert path** button instead.
+
+Files can be up to 1 GB. A reverse proxy in front needs to allow that; for nginx:
+`client_max_body_size 1100m; proxy_request_buffering off;`
+
 ### Session screens
 
 `GET /api/hosts/{host}/screens?session=a&session=b&lines=12` returns the last lines of what
