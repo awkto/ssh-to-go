@@ -110,3 +110,19 @@ func TestAtPrompt(t *testing.T) {
 		})
 	}
 }
+
+func TestAppIsTheForegroundProgram(t *testing.T) {
+	sessions := []Session{{Name: "one"}, {Name: "shells"}, {Name: "split"}, {Name: "two"}, {Name: "old"}}
+	out := "100\n" +
+		"one\t90\tclaude\t1\t11\n" +
+		"shells\t90\tzsh\t2\t10\nshells\t90\tbash\t3\t11\n" +
+		"split\t90\tbash\t4\t11\nsplit\t90\tcodex\t5\t01\n" +
+		"two\t90\tvim\t6\t01\ntwo\t90\thtop\t7\t11\n" +
+		"old\t90\t./top\t8\n"
+	applyPanes(sessions, out, time.Unix(100, 0))
+	for i, want := range []string{"claude", "bash", "codex", "htop", "top"} {
+		if sessions[i].App != want {
+			t.Errorf("%s: app %q, want %q", sessions[i].Name, sessions[i].App, want)
+		}
+	}
+}

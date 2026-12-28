@@ -1,10 +1,12 @@
 package io.sshtogo.android.ui.home
 
+import io.sshtogo.android.data.SessionGrouping
 import io.sshtogo.android.data.SessionRef
 import io.sshtogo.android.data.SessionSort
 import io.sshtogo.android.net.HostSessionEntry
 import io.sshtogo.android.net.HostState
 import io.sshtogo.android.net.parseEpochMs
+import io.sshtogo.android.ui.icons.SessionIcon
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -34,6 +36,9 @@ data class SessionItem(
     val tags: List<String> = emptyList(),
     val workingDir: String = "",
     val command: String = "",
+    val icon: SessionIcon = SessionIcon(),
+    /** The running program, or for an offloaded session the one it starts with. */
+    val app: String = "",
 ) {
     val offloaded: Boolean get() = group == SessionGroup.OFFLOADED
 }
@@ -64,8 +69,12 @@ fun sessionItems(
     icons: Map<String, JsonObject>,
 ): List<SessionItem> {
     fun SessionItem.withIcon(): SessionItem {
-        val icon = icons[iconKey(ref)] ?: return this
+        val icon = icons[iconKey(ref)]
+            // Like the web: a session without an entry shows its host's icon.
+            ?: return copy(icon = hosts.firstOrNull { it.name == ref.host }?.config
+                ?.let { SessionIcon(it.icon, it.iconColor) } ?: SessionIcon())
         return copy(
+            icon = SessionIcon(icon.text("icon"), icon.text("color")),
             starred = icon.flag("starred"),
             keepAwake = icon.flag("keep_awake"),
             tags = icon.tags(),
@@ -89,6 +98,7 @@ fun sessionItems(
             createdMs = created,
             openedMs = 0,
             clients = s.attachedClients,
+            app = s.app,
         ).withIcon()
     }
     val offloaded = hosts.flatMap { h -> h.missingSessions.map { h.name to it } }.map { (host, m) ->
@@ -101,6 +111,7 @@ fun sessionItems(
             openedMs = 0,
             workingDir = m.workingDir,
             command = m.command,
+            app = m.command.trim().substringBefore(' ').substringAfterLast('/'),
         ).withIcon()
     }
     return running + offloaded
@@ -122,8 +133,15 @@ fun SessionItem.matchesQuery(query: String): Boolean =
         word in ref.name.lowercase() || word in ref.host.lowercase() || tags.any { word in it }
     }
 
-/** Groups in display order, favourites first in each, then by [sort]. Empty groups are left out. */
-fun groupSessions(items: List<SessionItem>, sort: SessionSort): List<Pair<SessionGroup, List<SessionItem>>> {
+/** A titled part of the list. [group] is set when it holds one status only. */
+data class SessionSection(val title: String, val items: List<SessionItem>, val group: SessionGroup? = null)
+
+/**
+ * The list's sections in display order, favourites first in each, then by
+ * [sort]. Empty sections are left out. Offloaded sessions are always last,
+ * favourites too: they aren't running.
+ */
+fun groupSessions(items: List<SessionItem>, sort: SessionSort, grouping: SessionGrouping): List<SessionSection> {
     val byName = compareBy<SessionItem>({ it.ref.name.lowercase() }, { it.ref.host })
     val order: Comparator<SessionItem> = when (sort) {
         SessionSort.ACTIVITY -> compareByDescending<SessionItem> { it.activityMs }.then(byName)
@@ -134,13 +152,25 @@ fun groupSessions(items: List<SessionItem>, sort: SessionSort): List<Pair<Sessio
             .thenBy { it.tags.firstOrNull().orEmpty() }.then(byName)
     }
     val sorted = items.sortedWith(compareByDescending<SessionItem> { it.starred }.then(order))
-    return SessionGroup.entries.map { g -> g to sorted.filter { it.group == g } }.filter { it.second.isNotEmpty() }
+    val sections = when (grouping) {
+        SessionGrouping.STATUS -> SessionGroup.entries.map { g -> SessionSection(g.label, sorted.filter { it.group == g }, g) }
+        SessionGrouping.FAVOURITES -> {
+            val (offloaded, live) = sorted.partition { it.offloaded }
+            val (favourites, others) = live.partition { it.starred }
+            listOf(
+                SessionSection("Favourites", favourites),
+                SessionSection(if (favourites.isEmpty()) "Sessions" else "Other sessions", others),
+                SessionSection(SessionGroup.OFFLOADED.label, offloaded, SessionGroup.OFFLOADED),
+            )
+        }
+    }
+    return sections.filter { it.items.isNotEmpty() }
 }
 
-/** "waiting 2m", "working", "idle 3h", "offloaded 5d". */
+/** "needs you 2m", "working", "idle 3h", "offloaded 5d". */
 fun SessionItem.statusText(nowMs: Long): String {
     val word = when (group) {
-        SessionGroup.NEEDS_YOU -> "waiting"
+        SessionGroup.NEEDS_YOU -> "needs you"
         SessionGroup.WORKING -> return "working"
         SessionGroup.IDLE -> "idle"
         SessionGroup.OFFLOADED -> "offloaded"

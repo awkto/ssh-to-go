@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -75,8 +76,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.sshtogo.android.SshToGoApplication
+import io.sshtogo.android.data.SessionGrouping
 import io.sshtogo.android.data.SessionRef
 import io.sshtogo.android.data.SessionSort
+import io.sshtogo.android.ui.icons.SessionTile
 import io.sshtogo.android.ui.tags.tagDotColor
 import io.sshtogo.android.ui.tags.tagHue
 import io.sshtogo.android.ui.tags.tagTextColor
@@ -111,8 +114,10 @@ fun SessionsTab(
 
     // A remembered tag nobody carries any more would hide everything.
     val filter = prefs.sessionFilter.takeIf { it.startsWith(":") || it in state.allTags } ?: FILTER_ALL
-    val shown = remember(state, filter, query, prefs.sessionSort) {
-        groupSessions(state.items.filter { it.matches(filter) && it.matchesQuery(query) }, prefs.sessionSort)
+    val shown = remember(state, filter, query, prefs.sessionSort, prefs.sessionGrouping) {
+        groupSessions(
+            state.items.filter { it.matches(filter) && it.matchesQuery(query) }, prefs.sessionSort, prefs.sessionGrouping,
+        )
     }
     val now = remember(state) { System.currentTimeMillis() }
 
@@ -135,18 +140,24 @@ fun SessionsTab(
     }
     if (sorting) {
         ModalBottomSheet(onDismissRequest = { sorting = false }) {
-            Text(
-                "Sort by", fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-            SessionSort.entries.forEach { sort ->
-                ActionRow(sort.label, onClick = { prefs.sessionSort = sort; sorting = false }) {
-                    if (sort == prefs.sessionSort) {
-                        Icon(Icons.Filled.Check, contentDescription = "Selected", tint = statusColors.link)
+            // Both lists don't fit on a phone held sideways.
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                @Composable
+                fun title(text: String) = Text(
+                    text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                @Composable
+                fun option(label: String, selected: Boolean, pick: () -> Unit) =
+                    ActionRow(label, onClick = { pick(); sorting = false }) {
+                        if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = statusColors.link)
                     }
-                }
+                title("Group by")
+                SessionGrouping.entries.forEach { option(it.label, it == prefs.sessionGrouping) { prefs.sessionGrouping = it } }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                title("Sort by")
+                SessionSort.entries.forEach { option(it.label, it == prefs.sessionSort) { prefs.sessionSort = it } }
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -158,7 +169,7 @@ fun SessionsTab(
                     else Icon(Icons.Outlined.GridView, contentDescription = "Show thumbnails")
                 }
                 IconButton(onClick = { sorting = true }) {
-                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort: ${prefs.sessionSort.label}")
+                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Group and sort")
                 }
             }
             SearchField(query, onQuery)
@@ -198,8 +209,8 @@ fun SessionsTab(
                     }
                 }
                 else -> SessionGrid(
-                    vm, shown, state.tagColors, prefs.showThumbnails, now, resuming,
-                    view = "$filter/$query/${prefs.sessionSort}",
+                    vm, shown, state.tagColors, state.items.distinctBy { it.ref.host }.size > 1, prefs.showThumbnails, now, resuming,
+                    view = "$filter/$query/${prefs.sessionSort}/${prefs.sessionGrouping}",
                     onOpen = { open(it) }, onStar = star, onActions = { actionsFor = it.ref },
                 )
             }
@@ -323,12 +334,13 @@ private fun FilterRow(state: HomeState, selected: String, onSelect: (String) -> 
 @Composable
 private fun SessionGrid(
     vm: HomeViewModel,
-    groups: List<Pair<SessionGroup, List<SessionItem>>>,
+    sections: List<SessionSection>,
     tagColors: Map<String, Int>,
+    manyHosts: Boolean,
     thumbnails: Boolean,
     now: Long,
     resuming: SessionRef?,
-    /** Filter, search and sort in one: a different one starts from the top. */
+    /** Filter, search, sort and grouping in one: a different one starts from the top. */
     view: String,
     onOpen: (SessionItem) -> Unit,
     onStar: (SessionItem, Boolean) -> Unit,
@@ -352,10 +364,12 @@ private fun SessionGrid(
         verticalArrangement = Arrangement.spacedBy(if (thumbnails) 10.dp else 0.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        groups.forEach { (group, items) ->
-            item(key = group.name, span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+        sections.forEachIndexed { i, (title, items, group) ->
+            // By position: the grid stays put at the top when the first section
+            // changes, e.g. on the first favourite.
+            item(key = "header$i", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                 Text(
-                    group.label, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    title, fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     color = if (group == SessionGroup.NEEDS_YOU) statusColors.waiting else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = if (thumbnails) 0.dp else 20.dp, top = 12.dp, bottom = 4.dp),
                 )
@@ -363,9 +377,9 @@ private fun SessionGrid(
             items(items, key = { "${it.offloaded}/${it.ref.host}/${it.ref.name}" }, contentType = { "session" }) { s ->
                 val busy = resuming == s.ref
                 if (thumbnails) {
-                    SessionTile(s, screens.text[s.ref], screens.unsupported, now, busy, onOpen, onStar, onActions)
+                    SessionCard(s, screens.text[s.ref], screens.unsupported, now, busy, onOpen, onStar, onActions)
                 } else {
-                    SessionRow(s, tagColors, now, busy, onOpen, onStar, onActions)
+                    SessionRow(s, tagColors, manyHosts, now, busy, onOpen, onStar, onActions)
                 }
             }
         }
@@ -395,17 +409,29 @@ private fun LoadVisibleScreens(vm: HomeViewModel, grid: LazyGridState) {
     }
 }
 
+/** Marks a session that waits for an answer, wherever it is in the list. */
+@Composable
+private fun NeedsYouBadge(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, color = statusColors.waiting,
+        modifier = modifier.clip(RoundedCornerShape(50)).background(statusColors.waiting.copy(alpha = 0.16f))
+            .padding(horizontal = 8.dp, vertical = 1.dp),
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionRow(
     s: SessionItem,
     tagColors: Map<String, Int>,
+    manyHosts: Boolean,
     now: Long,
     busy: Boolean,
     onOpen: (SessionItem) -> Unit,
     onStar: (SessionItem, Boolean) -> Unit,
     onActions: (SessionItem) -> Unit,
 ) {
+    val needsYou = s.group == SessionGroup.NEEDS_YOU
     Column {
         Row(
             Modifier.fillMaxWidth()
@@ -413,18 +439,27 @@ private fun SessionRow(
                 .heightIn(min = 64.dp).padding(start = 20.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Dot(s.group.color())
-            Column(Modifier.weight(1f).padding(start = 14.dp, top = 8.dp, bottom = 8.dp)) {
-                Text(
-                    s.ref.name, fontFamily = FontFamily.Monospace, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Row(Modifier.padding(top = 2.dp)) {
+            SessionTile(s.icon)
+            Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "${s.ref.host} · ${s.statusText(now)}", fontSize = 13.sp, maxLines = 1,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        s.ref.name, fontFamily = FontFamily.Monospace, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                     )
+                    StatusDot(s.group)
+                }
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Servers before v1.45 don't tell the app.
+                    if (manyHosts || s.app.isEmpty()) {
+                        Text(
+                            s.ref.host, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
+                        )
+                    }
+                    if (s.app.isNotEmpty()) Text(s.app, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(end = 8.dp))
+                    if (needsYou) NeedsYouBadge(s.statusText(now))
+                    else Text(s.statusText(now), fontSize = 13.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     s.tags.take(3).forEach { tag ->
                         Text(
                             tag, fontSize = 13.sp, maxLines = 1, color = tagTextColor(tagHue(tag, tagColors)),
@@ -448,7 +483,7 @@ private fun SessionRow(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SessionTile(
+private fun SessionCard(
     s: SessionItem,
     screen: String?,
     unsupported: Boolean,
@@ -459,8 +494,10 @@ private fun SessionTile(
     onActions: (SessionItem) -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
+    val needsYou = s.group == SessionGroup.NEEDS_YOU
     Column(
-        Modifier.clip(shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+        Modifier.clip(shape)
+            .border(1.dp, if (needsYou) statusColors.waiting else MaterialTheme.colorScheme.outlineVariant, shape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .combinedClickable(onClick = { onOpen(s) }, onLongClick = { onActions(s) }, onLongClickLabel = "Actions"),
     ) {
@@ -482,18 +519,23 @@ private fun SessionTile(
             )
             if (busy) CircularProgressIndicator(Modifier.size(22.dp).align(Alignment.Center), strokeWidth = 2.dp)
         }
-        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+        Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            SessionTile(s.icon, 20.dp)
+            Column(Modifier.weight(1f).padding(start = 8.dp, top = 8.dp, bottom = 8.dp)) {
                 Text(
                     s.ref.name, fontFamily = FontFamily.Monospace, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Dot(s.group.color(), 8)
-                    Spacer(Modifier.width(6.dp))
+                    if (needsYou || s.group == SessionGroup.WORKING) {
+                        Dot(s.group.color(), 8)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    // The badge of the list doesn't fit here.
                     Text(
-                        s.statusText(now), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (needsYou) s.statusText(now).replace("needs you", "waiting") else s.statusText(now),
+                        fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (needsYou) statusColors.waiting else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

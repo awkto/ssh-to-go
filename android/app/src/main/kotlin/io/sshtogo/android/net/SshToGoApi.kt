@@ -252,6 +252,8 @@ data class TmuxSession(
     // Both empty when the server or host doesn't report them.
     @SerialName("last_output") val lastOutput: String = "",
     val state: String = "",
+    /** Program in the foreground, such as "claude" or "bash". From server v1.45. */
+    val app: String = "",
 )
 
 @Serializable

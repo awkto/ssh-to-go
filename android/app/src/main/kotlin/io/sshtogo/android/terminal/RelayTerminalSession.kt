@@ -2,6 +2,7 @@ package io.sshtogo.android.terminal
 
 import android.os.Handler
 import android.os.Looper
+import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import io.sshtogo.android.data.ServerProfile
@@ -33,6 +34,7 @@ import java.util.concurrent.TimeUnit
  *      {"type":"terminated","reason":"..."}  (session deliberately killed/offloaded)
  *      {"type":"winsize","cols":C,"rows":R}  (another client resized the tmux
  *                                             window; match our grid to it — #80)
+ *      {"type":"ready"}                      (the history has been sent)
  *      {"type":"resize","cols":C,"rows":R}   (sent by us on size change)
  *  - Close codes 4000 (session ended), 4001 (kicked) and 4002 (terminated)
  *    are FINAL — reconnecting after them would run new-session -A and
@@ -45,7 +47,9 @@ class RelayTerminalSession(
     private val hostName: String,
     private val sessionName: String,
     client: TerminalSessionClient,
-) : TerminalSession(null, client) {
+    /** [getEmulator] returns another one from now on. Main thread. */
+    private val onEmulatorReplaced: () -> Unit,
+) : TerminalSession(SCROLLBACK_ROWS, client) {
 
     private companion object {
         /**
@@ -69,6 +73,23 @@ class RelayTerminalSession(
          */
         val FINAL_CLOSE_CODES = setOf(1000, 4000, 4001, 4002)
 
+        /** Rows kept above the screen. No more than that is asked for on attach either. */
+        const val SCROLLBACK_ROWS = 2000
+
+        /** Show what has arrived if a server doesn't say it is ready: an older one with an empty session. */
+        const val READY_TIMEOUT_MS = 1500L
+
+        /** The server's switch to the alternate screen ahead of the history: private modes only. */
+        val PREAMBLE = Regex("(?:\u001B\\[\\?[0-9]+h)+")
+
+        /** One for all sessions: each client brings its own threads. */
+        val http: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .pingInterval(20, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.SECONDS) // no read timeout for long-lived ws
+                .build()
+        }
+
         /** Max size of one queued output chunk (giant frames are pre-sliced). */
         const val PUMP_CHUNK = 32 * 1024
 
@@ -77,11 +98,6 @@ class RelayTerminalSession(
     }
 
     private val main = Handler(Looper.getMainLooper())
-
-    private val http: OkHttpClient = OkHttpClient.Builder()
-        .pingInterval(20, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.SECONDS) // no read timeout for long-lived ws
-        .build()
 
     @Volatile
     private var ws: WebSocket? = null
@@ -102,13 +118,21 @@ class RelayTerminalSession(
     private var lastCellH: Int = 0
 
     /**
-     * Set while applying a server-forced winsize: the resulting
-     * onSizeChanged must NOT echo back to the server as our declared size,
-     * or the relay would treat the foreign window size as ours and never
-     * lift the override (mirrors the web client's applyWinsize guard).
+     * The grid follows a window size another client set (see [applyWinsize]).
+     * Changes of the view are still declared to the server, but leave the grid
+     * alone. Main thread.
      */
-    @Volatile
-    private var suppressResizeEcho = false
+    private var foreignSize = false
+
+    /**
+     * Every connection starts with the session's history. It is parsed into
+     * this emulator, off screen, and takes the place of the one shown when it
+     * is complete, so the last known screen stays up until then and nothing
+     * scrolls by. Null when the shown one is up to date. Main thread.
+     */
+    private var staged: TerminalEmulator? = null
+
+    private val commitLate = Runnable { enqueueAction { commit() } }
 
     /** True after the first successful open — a later open is a reconnect. */
     @Volatile
@@ -216,7 +240,8 @@ class RelayTerminalSession(
                         // blank-terminal ANR on heavy sessions. Direct append
                         // has no queue, so nothing to block on; this pump is
                         // already the ordering + batching layer.
-                        emulatorAppendNow(item, item.size)
+                        val behind = staged
+                        if (behind != null) behind.append(item, item.size) else emulatorAppendNow(item, item.size)
                         budget -= item.size
                     }
                 }
@@ -229,6 +254,47 @@ class RelayTerminalSession(
 
     fun ttyPath(): String? = hostTty
 
+    /** The session ended or this client was detached: it won't connect again. */
+    val isOver: Boolean get() = sessionOver
+
+    /** A new connection is up: whatever it sends goes into a fresh emulator. */
+    private fun stage() {
+        val shown = emulator ?: return
+        synchronized(pending) { pending.clear() } // the old connection's
+        foreignSize = false
+        staged = TerminalEmulator(this, lastCols, lastRows, lastCellW, lastCellH, SCROLLBACK_ROWS, mClient)
+            .also { it.copyStateFrom(shown) }
+        main.removeCallbacks(commitLate)
+        main.postDelayed(commitLate, READY_TIMEOUT_MS)
+    }
+
+    private fun commit() {
+        mEmulator = staged ?: return
+        staged = null
+        main.removeCallbacks(commitLate)
+        onEmulatorReplaced()
+    }
+
+    /** The connection is gone. Half a history is worse than the old screen. */
+    private fun unstage() {
+        if (staged == null) return
+        main.removeCallbacks(commitLate)
+        synchronized(pending) { pending.clear() }
+        staged = null
+    }
+
+    /**
+     * First data of a connection. Older servers send all the history they
+     * have, up to megabytes; cut that to the rows that are kept.
+     */
+    private fun lastRowsOf(data: ByteArray): ByteArray {
+        var left = SCROLLBACK_ROWS + lastRows
+        for (i in data.indices.reversed()) {
+            if (data[i] == '\n'.code.toByte() && --left == 0) return data.copyOfRange(i + 1, data.size)
+        }
+        return data
+    }
+
     override fun initializeEmulator(columns: Int, rows: Int, cellWidthPixels: Int, cellHeightPixels: Int) {
         lastCellW = cellWidthPixels
         lastCellH = cellHeightPixels
@@ -237,12 +303,18 @@ class RelayTerminalSession(
         emulatorReady = true
     }
 
+    override fun updateSize(columns: Int, rows: Int, cellWidthPixels: Int, cellHeightPixels: Int) {
+        if (emulator == null) return super.updateSize(columns, rows, cellWidthPixels, cellHeightPixels)
+        // Showing the session again attaches a new view, mostly of the same size.
+        if (columns == lastCols && rows == lastRows && cellWidthPixels == lastCellW && cellHeightPixels == lastCellH) return
+        if (foreignSize) return onSizeChanged(columns, rows, cellWidthPixels, cellHeightPixels)
+        staged?.resize(columns, rows, cellWidthPixels, cellHeightPixels)
+        super.updateSize(columns, rows, cellWidthPixels, cellHeightPixels)
+    }
+
     override fun onSizeChanged(columns: Int, rows: Int, cellWidthPixels: Int, cellHeightPixels: Int) {
         lastCellW = cellWidthPixels
         lastCellH = cellHeightPixels
-        // A server-forced winsize is not OUR size: don't record it as the
-        // declared grid and don't echo it back (see suppressResizeEcho).
-        if (suppressResizeEcho) return
         lastCols = columns
         lastRows = rows
         sendResize(columns, rows)
@@ -264,15 +336,15 @@ class RelayTerminalSession(
         // Through the queue, not main.post: output that arrived BEFORE the
         // winsize must be parsed at the old grid before we erase and resize.
         enqueueAction {
-            if (emulator == null || lastCellW <= 0 || lastCellH <= 0) return@enqueueAction
+            val target = staged ?: emulator ?: return@enqueueAction
+            if (lastCellW <= 0 || lastCellH <= 0) return@enqueueAction
             val clear = "\u001B[2J\u001B[H".toByteArray()
-            emulatorAppendNow(clear, clear.size)
-            suppressResizeEcho = true
-            try {
-                updateSize(cols, rows, lastCellW, lastCellH)
-            } finally {
-                suppressResizeEcho = false
-            }
+            target.append(clear, clear.size)
+            // Not updateSize: this is not OUR size. Declared as ours, the
+            // relay would never lift the override.
+            target.resize(cols, rows, lastCellW, lastCellH)
+            foreignSize = cols != lastCols || rows != lastRows
+            notifyScreenUpdate()
         }
     }
 
@@ -300,6 +372,7 @@ class RelayTerminalSession(
 
     override fun finishIfRunning() {
         userClosed = true
+        main.removeCallbacks(commitLate)
         reconnectRunnable?.let { main.removeCallbacks(it) }
         reconnectRunnable = null
         ws?.close(1000, "client closed")
@@ -319,6 +392,7 @@ class RelayTerminalSession(
         val old = ws
         ws = null
         old?.close(1000, "app backgrounded")
+        main.post { if (ws == null) unstage() }
     }
 
     /**
@@ -363,7 +437,10 @@ class RelayTerminalSession(
         val wsUrl = base
             .replaceFirst(Regex("^https://"), "wss://")
             .replaceFirst(Regex("^http://"), "ws://") +
-            "/ws/" + encode(hostName) + "/" + encode(sessionName) + "?mouse=off&mode=control"
+            "/ws/" + encode(hostName) + "/" + encode(sessionName) + "?mouse=off&mode=control&history=$SCROLLBACK_ROWS" +
+            // Someone may have ended the session since; attaching would bring
+            // it back as an empty shell.
+            if (connectedOnce) "&existing=1" else ""
 
         val req = Request.Builder()
             .url(wsUrl)
@@ -371,32 +448,42 @@ class RelayTerminalSession(
             .build()
 
         ws = http.newWebSocket(req, object : WebSocketListener() {
+            /** Before the history has arrived. Only used on the socket's thread. */
+            private var starting = true
+
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 main.post {
+                    if (webSocket !== ws) return@post
                     retryCount = 0
-                    // A reconnect gets the full history prefilled again over
-                    // the control channel — wipe screen AND scrollback first
-                    // or every reconnect appends a duplicate copy of the
-                    // whole transcript. First connect starts empty; skip.
-                    if (connectedOnce) {
-                        // Stale bytes from the dead connection are garbage
-                        // now — the fresh prefill replaces them wholesale.
-                        synchronized(pending) { pending.clear() }
-                        enqueueBytes("\u001B[3J\u001B[2J\u001B[H".toByteArray())
-                    }
                     connectedOnce = true
+                    stage()
+                    // After staging: everything that answers it comes later.
+                    sendResize(lastCols, lastRows)
                 }
-                if (lastCols > 0 && lastRows > 0) sendResize(lastCols, lastRows)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                enqueueBytes(bytes.toByteArray())
+                val data = bytes.toByteArray()
+                if (!starting || (data.size < 64 && PREAMBLE.matches(String(data, Charsets.ISO_8859_1)))) {
+                    return onMain(webSocket) { enqueueBytes(data) }
+                }
+                starting = false
+                val kept = lastRowsOf(data)
+                onMain(webSocket) { enqueueBytes(kept); enqueueAction { commit() } }
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
+            override fun onMessage(webSocket: WebSocket, text: String) = onMain(webSocket) { onControl(text) }
+
+            /** In order after [onOpen]'s part, and not from a socket we've replaced. */
+            private fun onMain(webSocket: WebSocket, action: () -> Unit) {
+                main.post { if (webSocket === ws) action() }
+            }
+
+            private fun onControl(text: String) {
                 try {
                     val msg = JSONObject(text)
                     when (msg.optString("type")) {
+                        "ready" -> enqueueAction { commit() }
                         "tty" -> hostTty = msg.optString("tty").takeIf { it.isNotBlank() }
                         "kicked" -> enqueueBytes("\r\n[detached by another client]".toByteArray())
                         "winsize" -> applyWinsize(msg.optInt("cols"), msg.optInt("rows"))
@@ -410,10 +497,17 @@ class RelayTerminalSession(
                 }
             }
 
+            // Answer the server's close, or it ends as a failure instead of
+            // onClosed, and the code that says why is lost.
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(code, reason)
+            }
+
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 main.post {
                     if (webSocket !== ws) return@post // a socket we've already replaced (pause/reconnect)
                     ws = null // dead — lets resume() reconnect immediately instead of early-returning
+                    unstage()
                     enqueueBytes("\r\n[connection closed${if (reason.isNotBlank()) " — $reason" else ""}]".toByteArray())
                     // 4000/4001/4002 are deliberate ends (session over, kicked,
                     // killed/offloaded) — reconnecting would new-session -A the
@@ -431,8 +525,11 @@ class RelayTerminalSession(
                 main.post {
                     if (webSocket !== ws) return@post // a socket we've already replaced (pause/reconnect)
                     ws = null // dead — lets resume() reconnect immediately instead of early-returning
+                    unstage()
                     enqueueBytes("\r\n[connection error: ${t.message ?: t.javaClass.simpleName}]".toByteArray())
-                    if (!userClosed) scheduleReconnect()
+                    // 409: it was killed or offloaded a moment ago.
+                    if (response?.code == 409) sessionOver = true
+                    else if (!userClosed) scheduleReconnect()
                 }
             }
         })

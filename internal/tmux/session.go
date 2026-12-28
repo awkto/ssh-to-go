@@ -29,6 +29,10 @@ type Session struct {
 	// host didn't report pane data.
 	State string `json:"state,omitempty"`
 
+	// App is the program in the foreground: the active pane's, or another
+	// pane's if that one only shows a shell. Empty when not reported.
+	App string `json:"app,omitempty"`
+
 	// outputAge is seconds since LastOutput by the host's own clock, so
 	// clock skew between us and the host can't make a session look busy.
 	// -1 means unknown.
@@ -124,7 +128,7 @@ func ParseSessions(output string) []Session {
 }
 
 // PaneFormat is the per-pane format for `tmux list-panes -a -F`.
-const PaneFormat = "#{session_name}\t#{window_activity}\t#{pane_current_command}\t#{pane_pid}"
+const PaneFormat = "#{session_name}\t#{window_activity}\t#{pane_current_command}\t#{pane_pid}\t#{window_active}#{pane_active}"
 
 // paneMarker separates list-sessions output from the host clock and
 // list-panes output in ListSessions' single remote command; procMarker
@@ -187,15 +191,17 @@ func applyPanes(sessions []Session, out string, now time.Time) {
 	type agg struct {
 		latest    int64
 		shellOnly bool
+		app       string
+		appRank   int
 	}
 	by := map[string]*agg{}
 	for _, line := range lines[1:] {
-		parts := strings.SplitN(line, "\t", 4)
+		parts := strings.SplitN(line, "\t", 5)
 		if len(parts) < 3 {
 			continue
 		}
 		panePID := -1
-		if len(parts) == 4 {
+		if len(parts) >= 4 {
 			if n, err := strconv.Atoi(strings.TrimSpace(parts[3])); err == nil {
 				panePID = n
 			}
@@ -212,8 +218,20 @@ func applyPanes(sessions []Session, out string, now time.Time) {
 		if act > a.latest {
 			a.latest = act
 		}
-		if !atPrompt(strings.TrimSpace(parts[2]), panePID, tpgid, size) {
+		cmd := strings.TrimSpace(parts[2])
+		if !atPrompt(cmd, panePID, tpgid, size) {
 			a.shellOnly = false
+		}
+		rank := 1
+		if len(parts) == 5 && strings.TrimSpace(parts[4]) == "11" {
+			rank++
+		}
+		if !shellCommands[cmd] {
+			rank += 2
+		}
+		if rank > a.appRank {
+			// Started by its path, a program is reported with it.
+			a.app, a.appRank = cmd[strings.LastIndexByte(cmd, '/')+1:], rank
 		}
 	}
 	for i := range sessions {
@@ -227,6 +245,7 @@ func applyPanes(sessions []Session, out string, now time.Time) {
 		}
 		sessions[i].outputAge = int(age)
 		sessions[i].shellOnly = a.shellOnly
+		sessions[i].App = a.app
 		sessions[i].LastOutput = now.Add(-time.Duration(age) * time.Second).Truncate(time.Second)
 	}
 }

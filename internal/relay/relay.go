@@ -48,6 +48,16 @@ type Options struct {
 	// can't grow an existing pane's buffer, so this only helps fresh sessions.
 	HistoryLimit int
 
+	// Prefill, when >0, limits the history sent on attach (control mode) to
+	// this many rows, for clients that keep no more than that. Such a client
+	// also gets a {"type":"ready"} message once its first screen is complete.
+	Prefill int
+
+	// ExistingOnly refuses to create the session (control mode). Set by
+	// clients that reconnect: the session may have been ended meanwhile, and
+	// attaching would bring it back as an empty shell.
+	ExistingOnly bool
+
 	// Host is the ssh-to-go host name this session belongs to. Only used to
 	// key the deliberate-termination registry (see terminate.go) — the relay
 	// itself dials by address. Empty disables termination signalling.
@@ -73,7 +83,7 @@ func RelayWithOptions(ctx context.Context, ws *websocket.Conn, address, user, ke
 	go sshutil.KeepAlive(client, 15_000_000_000, done) // 15s
 
 	if opts.Mode == "control" {
-		return relayControlMode(ctx, ws, client, sessionName, windowSize, opts.HistoryLimit, opts.Host)
+		return relayControlMode(ctx, ws, client, sessionName, windowSize, opts)
 	}
 
 	// Default size, will be resized by first client message

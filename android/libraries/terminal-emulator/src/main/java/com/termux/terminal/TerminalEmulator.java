@@ -338,6 +338,17 @@ public final class TerminalEmulator {
         reset();
     }
 
+    /**
+     * Take over what a reattached stream doesn't repeat: the colours, and the
+     * modes that change what the keyboard sends.
+     */
+    public void copyStateFrom(TerminalEmulator other) {
+        System.arraycopy(other.mColors.mCurrentColors, 0, mColors.mCurrentColors, 0, mColors.mCurrentColors.length);
+        int modes = DECSET_BIT_APPLICATION_CURSOR_KEYS | DECSET_BIT_APPLICATION_KEYPAD
+            | DECSET_BIT_BRACKETED_PASTE_MODE | DECSET_BIT_CURSOR_ENABLED;
+        mCurrentDecSetFlags = (mCurrentDecSetFlags & ~modes) | (other.mCurrentDecSetFlags & modes);
+    }
+
     public void updateTerminalSessionClient(TerminalSessionClient client) {
         mClient = client;
         setCursorStyle();

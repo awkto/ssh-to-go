@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"reflect"
 	"bytes"
 	"strings"
 	"testing"
@@ -106,6 +107,41 @@ func TestParserHistoryThenLive(t *testing.T) {
 	feed(p, `%output %0 now-hidden`)
 	if string(emitted) != "now-visible" {
 		t.Errorf("after pane change = %q", emitted)
+	}
+}
+
+// The ready signal follows the history, also when there is none.
+func TestParserHistoryCallback(t *testing.T) {
+	for _, content := range []string{"$ ls", ""} {
+		var got []string
+		p := &controlParser{
+			emit:      func(b []byte) { got = append(got, string(b)) },
+			onHistory: func() { got = append(got, "ready") },
+		}
+		p.pushCmd(cmdHistory)
+		p.pushCmd(cmdIgnore)
+		for _, l := range []string{"%begin 1 1 1", content, "%end 1 1 1", "%begin 1 2 1", "%end 1 2 1", "%output %0 live"} {
+			p.feedLine(l)
+		}
+		want := []string{"$ ls\x1b[0m", "ready", "live"}
+		if content == "" {
+			want = want[1:]
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("content %q: got %q, want %q", content, got, want)
+		}
+	}
+}
+
+func TestParserWindowSizeQuery(t *testing.T) {
+	var w, h int
+	p := &controlParser{onLayout: func(a, b int) { w, h = a, b }}
+	p.pushCmd(cmdSize)
+	for _, l := range []string{"%begin 1 1 1", "111x46", "%end 1 1 1"} {
+		p.feedLine(l)
+	}
+	if w != 111 || h != 46 {
+		t.Errorf("got %dx%d", w, h)
 	}
 }
 

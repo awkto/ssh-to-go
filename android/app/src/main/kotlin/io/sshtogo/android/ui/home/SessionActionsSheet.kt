@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Sell
@@ -55,11 +56,14 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.sshtogo.android.SshToGoApplication
 import io.sshtogo.android.data.SessionRef
+import io.sshtogo.android.ui.icons.IconPickerSheet
+import io.sshtogo.android.ui.icons.SessionTile
 import io.sshtogo.android.ui.tags.TagEditorDialog
 import io.sshtogo.android.ui.theme.statusColors
 
-private enum class Asking { RENAME, TAGS, OFFLOAD, KILL, FORGET }
+private enum class Asking { RENAME, TAGS, ICON, OFFLOAD, KILL, FORGET }
 
 /**
  * Everything that can be done to one session. Used by the session list and,
@@ -85,6 +89,14 @@ fun SessionActionsSheet(
     var asking by remember { mutableStateOf<Asking?>(null) }
     val report = { what: String, error: String? -> if (error != null) context.toast("$what failed: $error") }
 
+    val terminals = SshToGoApplication.instance.terminals
+    val opened = SshToGoApplication.instance.openedSessions
+    fun ended() {
+        onEnded()
+        terminals.close(vm.profile.id, ref)
+        opened.close(vm.profile.id, ref)
+    }
+
     if (item == null) {
         // Gone from the server while the sheet was open.
         LaunchedEffect(Unit) { onDismiss() }
@@ -95,7 +107,12 @@ fun SessionActionsSheet(
         Asking.RENAME -> return RenameDialog(ref.name, onDismiss = onDismiss) { name ->
             onDismiss()
             vm.rename(ref, name) { new, error ->
-                if (new != null) onRenamed(ref.copy(name = new)) else report("Rename", error)
+                if (new != null) {
+                    // Under the old name it must not reconnect.
+                    terminals.close(vm.profile.id, ref)
+                    onRenamed(ref.copy(name = new))
+                    opened.rename(vm.profile.id, ref, ref.copy(name = new))
+                } else report("Rename", error)
             }
         }
         Asking.TAGS -> return TagEditorDialog(
@@ -107,13 +124,16 @@ fun SessionActionsSheet(
             onSetColor = { tag, hue -> vm.setTagColor(tag, hue) { report("Colour change", it) } },
             onDismiss = onDismiss,
         )
+        Asking.ICON -> return IconPickerSheet(
+            ref.name, item.icon, onPick = { icon -> vm.setIcon(ref, icon) { report("Saving the icon", it) } }, onDismiss = onDismiss,
+        )
         Asking.OFFLOAD -> return ConfirmDialog(
             "Offload ${ref.name}?",
             "Whatever is running in it stops. The folder and start command are kept, so you can resume it later.",
             "Offload",
             onConfirm = {
                 onDismiss()
-                vm.offload(ref) { ok, error -> if (ok != null) onEnded() else report("Offload", error) }
+                vm.offload(ref) { ok, error -> if (ok != null) ended() else report("Offload", error) }
             },
             onDismiss = onDismiss,
         )
@@ -123,7 +143,7 @@ fun SessionActionsSheet(
             "Kill session",
             onConfirm = {
                 onDismiss()
-                vm.kill(ref) { ok, error -> if (ok != null) onEnded() else report("Kill", error) }
+                vm.kill(ref) { ok, error -> if (ok != null) ended() else report("Kill", error) }
             },
             onDismiss = onDismiss,
         )
@@ -141,7 +161,7 @@ fun SessionActionsSheet(
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
             Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Dot(item.group.color())
+                SessionTile(item.icon, 36.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(
                         ref.name, fontFamily = FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.Medium,
@@ -189,6 +209,7 @@ fun SessionActionsSheet(
             Spacer(Modifier.height(8.dp))
             if (!item.offloaded) ActionRow("Rename", { asking = Asking.RENAME }, Icons.Outlined.Edit)
             ActionRow("Tags", { asking = Asking.TAGS }, Icons.Outlined.Sell, value = item.tags.joinToString(", "))
+            ActionRow("Icon", { asking = Asking.ICON }, Icons.Outlined.Palette) { SessionTile(item.icon, 26.dp) }
             if (item.offloaded) {
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 ActionRow(
