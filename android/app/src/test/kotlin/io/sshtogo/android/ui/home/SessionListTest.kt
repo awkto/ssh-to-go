@@ -1,5 +1,6 @@
 package io.sshtogo.android.ui.home
 
+import io.sshtogo.android.data.SessionGrouping
 import io.sshtogo.android.data.SessionRef
 import io.sshtogo.android.data.SessionSort
 import io.sshtogo.android.net.HostConfig
@@ -22,7 +23,7 @@ class SessionListTest {
     ) = SessionItem(SessionRef(host, name), group, activity, activity, created, opened, starred = starred, tags = tags)
 
     private fun names(items: List<SessionItem>, sort: SessionSort) =
-        groupSessions(items, sort).flatMap { it.second }.map { it.ref.name }
+        groupSessions(items, sort, SessionGrouping.STATUS).flatMap { it.items }.map { it.ref.name }
 
     @Test fun defaultHostRule() {
         val hosts = listOf("neotc", "pro", "nas")
@@ -50,7 +51,7 @@ class SessionListTest {
         assertEquals(SessionGroup.NEEDS_YOU, api.group)
         assertTrue(api.starred)
         assertEquals(listOf("work"), api.tags)
-        assertEquals("waiting 2m", api.statusText(api.sinceMs + 125_000))
+        assertEquals("needs you 2m", api.statusText(api.sinceMs + 125_000))
         assertEquals(SessionGroup.IDLE, old.group)
         assertEquals("year-1 last_output falls back to created", old.createdMs, old.sinceMs)
         assertEquals(SessionGroup.OFFLOADED, parked.group)
@@ -71,6 +72,26 @@ class SessionListTest {
         assertEquals(listOf("c", "b", "a"), names(items, SessionSort.TAG))
         val mixed = items + item("z", starred = true) + item("w", group = SessionGroup.NEEDS_YOU)
         assertEquals(listOf("w", "z", "b", "c", "a"), names(mixed, SessionSort.ACTIVITY))
+    }
+
+    @Test fun favouritesOnTop() {
+        val items = listOf(
+            item("busy", activity = 9, group = SessionGroup.NEEDS_YOU),
+            item("main", activity = 1, starred = true),
+            item("ask", activity = 2, starred = true, group = SessionGroup.NEEDS_YOU),
+            item("quiet", activity = 3),
+            item("parked", activity = 4, group = SessionGroup.OFFLOADED),
+            item("parked-fav", starred = true, group = SessionGroup.OFFLOADED),
+        )
+        fun sections(items: List<SessionItem>) =
+            groupSessions(items, SessionSort.ACTIVITY, SessionGrouping.FAVOURITES).map { s -> s.title to s.items.map { it.ref.name } }
+        assertEquals(listOf(
+            "Favourites" to listOf("ask", "main"),
+            "Other sessions" to listOf("busy", "quiet"),
+            "Offloaded" to listOf("parked-fav", "parked"),
+        ), sections(items))
+        assertEquals(listOf("Sessions" to listOf("busy", "quiet")), sections(items.filter { !it.starred && !it.offloaded }))
+        assertEquals(emptyList<Any>(), sections(emptyList()))
     }
 
     @Test fun filtersAndSearch() {

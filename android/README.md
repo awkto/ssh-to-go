@@ -2,7 +2,7 @@
 
 Native Android client for [ssh-to-go](../README.md).
 
-- **Sessions**: grouped by state (needs you, working, idle, offloaded), as a list or as thumbnails of their screens, with search, filters, sorting and favourites. Hold a session, or tap ⋮, for rename, tags, duplicate, offload, kill and more.
+- **Sessions**: favourites on top, or grouped by status (needs you, working, idle, offloaded), as a list or as thumbnails of their screens, with search, filters and sorting. Sessions that need you carry a badge. Hold a session, or tap ⋮, for rename, tags, duplicate, offload, kill and more.
 - **Terminal**: swipe sideways between open sessions; pull the top bar down for the list of open ones. Has a key bar for Esc, Ctrl, arrows and paste.
 - **New session**: presets for Claude, OpenCode and Codex. Starts on the default host from Settings, else on the one last used.
 - **Hosts** and **Settings**, including several servers.

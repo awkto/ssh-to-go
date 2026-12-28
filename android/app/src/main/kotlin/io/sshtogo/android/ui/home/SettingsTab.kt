@@ -36,6 +36,7 @@ import io.sshtogo.android.SshToGoApplication
 import io.sshtogo.android.appVersionName
 import io.sshtogo.android.data.AppPreferences
 import io.sshtogo.android.data.ServerProfile
+import io.sshtogo.android.data.SessionGrouping
 import io.sshtogo.android.data.SessionSort
 import io.sshtogo.android.data.ThemeMode
 import io.sshtogo.android.terminal.TerminalPalette
@@ -144,6 +145,12 @@ fun SettingsTab(vm: HomeViewModel, state: HomeState, onAddServer: () -> Unit, mo
                 choice = Choice("Appearance", ThemeMode.entries.map { it.name to it.label }, prefs.themeMode.name) {
                     prefs.themeMode = ThemeMode.valueOf(it)
                 }
+            })
+            Divider()
+            ActionRow("Group sessions by", value = prefs.sessionGrouping.label, onClick = {
+                choice = Choice(
+                    "Group sessions by", SessionGrouping.entries.map { it.name to it.label }, prefs.sessionGrouping.name,
+                ) { prefs.sessionGrouping = SessionGrouping.valueOf(it) }
             })
             Divider()
             ActionRow("Default sort", value = prefs.sessionSort.label, onClick = {

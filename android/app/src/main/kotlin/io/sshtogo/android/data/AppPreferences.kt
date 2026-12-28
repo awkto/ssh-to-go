@@ -18,6 +18,8 @@ enum class SessionSort(val label: String) {
     TAG("Tag"),
 }
 
+enum class SessionGrouping(val label: String) { FAVOURITES("Favourites on top"), STATUS("Status") }
+
 /**
  * Non-sensitive device-wide preferences. Server profile tokens stay in
  * EncryptedSharedPreferences (ServerProfileStore); everything that's just
@@ -56,6 +58,18 @@ class AppPreferences(context: Context) {
         set(value) {
             sortState.value = value
             prefs.edit().putString(KEY_SORT, value.name).apply()
+        }
+
+    /** Sections of the session list. */
+    private val groupingState = mutableStateOf(
+        runCatching { SessionGrouping.valueOf(prefs.getString(KEY_GROUPING, null)!!) }
+            .getOrDefault(SessionGrouping.FAVOURITES)
+    )
+    var sessionGrouping: SessionGrouping
+        get() = groupingState.value
+        set(value) {
+            groupingState.value = value
+            prefs.edit().putString(KEY_GROUPING, value.name).apply()
         }
 
     /** Session list filter: "" = all, one of the ":…" filters in SessionList.kt, or a tag. */
@@ -159,6 +173,7 @@ class AppPreferences(context: Context) {
         private const val KEY_SORT_BY_RECENT = "sort_sessions_by_recent"
         private const val KEY_TAG_FILTER = "dashboard_tag_filter"
         private const val KEY_SORT = "session_sort"
+        private const val KEY_GROUPING = "session_grouping"
         private const val KEY_THUMBNAILS = "session_thumbnails"
         private const val KEY_DEFAULT_PALETTE = "default_palette"
         private const val KEY_NS_HOST_PREFIX = "new_session_host."
