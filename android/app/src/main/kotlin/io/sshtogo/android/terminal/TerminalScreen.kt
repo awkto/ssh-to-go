@@ -100,9 +100,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalView
@@ -170,38 +167,17 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
 
     var current by rememberSaveable(stateSaver = SessionRefSaver) { mutableStateOf(initial) }
     // Also after process death, when the opened set starts out empty.
-    remember(profile.id) { opened.markOpened(profile.id, current) }
+    remember(profile.id) {
+        opened.markOpened(profile.id, current)
+        app.terminals.open(profile, current)
+    }
     val list = opened.list(profile.id)
 
-    // One live session per opened name for as long as this screen exists, so
-    // swiping back to one needs no reconnect. Created on first showing.
-    val holders = remember(profile.id) { mutableMapOf<SessionRef, SessionHolder>() }
     val ctrl = remember { StickyCtrl() }
-    fun holderFor(ref: SessionRef) = holders.getOrPut(ref) {
-        val client = ViewBackedSessionClient()
-        SessionHolder(RelayTerminalSession(profile, ref.host, ref.name, client), client)
-    }
-    DisposableEffect(profile.id) {
-        onDispose { holders.values.forEach { it.session.finishIfRunning() } }
-    }
-
-    // Close every socket when the app goes to the background and reopen them
-    // on return, for all open sessions and not only the visible one: a swipe
-    // must never land on a connection that died while the phone was asleep.
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, holders) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> holders.values.forEach { it.session.pause() }
-                Lifecycle.Event.ON_RESUME -> holders.values.forEach { it.session.resume() }
-                else -> {}
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
+    fun holderOf(ref: SessionRef) = app.terminals.peek(profile.id, ref)
     // Reconnect at once instead of waiting out a backoff. No-op when connected.
-    LaunchedEffect(current) { holders[current]?.session?.resume() }
+    LaunchedEffect(current) { app.terminals.shown(profile, current) }
+    DisposableEffect(Unit) { onDispose { app.terminals.onLeft() } }
 
     val drag = remember { PagerDrag() }
     // Reads the set afresh: gesture handlers outlive the composition they
@@ -221,7 +197,7 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
     /** Leave [ref]: show another open session, or go back if it was the last one. */
     fun drop(ref: SessionRef) {
         val next = if (ref == current) neighbour(1) else current
-        holders.remove(ref)?.session?.finishIfRunning()
+        app.terminals.close(profile.id, ref)
         if (next == null) {
             onBack()
         } else if (next != current) {
@@ -244,7 +220,7 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
     fun travelPx() = (height - peekPx()).coerceAtLeast(1f)
     val imm = remember { context.getSystemService(InputMethodManager::class.java) }
     fun hideKeyboard() {
-        holders[current]?.client?.view?.let { imm.hideSoftInputFromWindow(it.windowToken, 0) }
+        holderOf(current)?.client?.view?.let { imm.hideSoftInputFromWindow(it.windowToken, 0) }
     }
     fun settlePull(open: Boolean, velocity: Float = 0f) {
         overview = open
@@ -300,7 +276,7 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
     // otherwise be the back arrow. Doesn't open the on-screen keyboard.
     LaunchedEffect(current, overview) {
         withFrameNanos {} // the view exists once the page has been laid out
-        if (!overview) holders[current]?.client?.view?.requestFocus()
+        if (!overview) holderOf(current)?.client?.view?.requestFocus()
     }
 
     var menu by rememberSaveable { mutableStateOf(false) }
@@ -309,10 +285,10 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
         val ref = current
         SessionActionsSheet(
             vm, ref, onDismiss = { menu = false }, inTerminal = true,
-            ownTty = holders[ref]?.session?.ttyPath().orEmpty(),
+            ownTty = holderOf(ref)?.session?.ttyPath().orEmpty(),
             onRenamed = { new ->
                 // The old name must not reconnect: attaching creates what's missing.
-                holders.remove(ref)?.session?.finishIfRunning()
+                app.terminals.close(profile.id, ref)
                 opened.rename(profile.id, ref, new)
                 if (current == ref) showNow(new)
             },
@@ -447,26 +423,26 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
                                 onText = { textMenu = true },
                                 onMenu = { menu = true },
                             )
-                            SessionTerminal(holderFor(ref), ref, ctrl)
+                            SessionTerminal(remember { app.terminals.get(profile, ref) }, ref, ctrl)
                         }
                     }
                 }
             }
 
             val imeVisible by rememberUpdatedState(WindowInsets.isImeVisible)
-            val send = { text: String -> holders[current]?.session?.write(text); ctrl.armed = false }
+            val send = { text: String -> holderOf(current)?.session?.write(text); ctrl.armed = false }
             KeyBar(
                 ctrl,
                 onText = send,
-                onKeyCode = { code -> holders[current]?.client?.view?.handleKeyCode(code, 0); ctrl.armed = false },
+                onKeyCode = { code -> holderOf(current)?.client?.view?.handleKeyCode(code, 0); ctrl.armed = false },
                 onPaste = {
                     val text = context.clipboardText()
                     if (text.isNullOrEmpty()) context.toast("Clipboard is empty")
-                    else holders[current]?.session?.emulator?.paste(text)
+                    else holderOf(current)?.session?.emulator?.paste(text)
                 },
                 onKeyboard = {
                     if (imeVisible) hideKeyboard()
-                    else holders[current]?.client?.view?.let { it.requestFocus(); imm.showSoftInput(it, 0) }
+                    else holderOf(current)?.client?.view?.let { it.requestFocus(); imm.showSoftInput(it, 0) }
                 },
             )
         }
@@ -636,7 +612,7 @@ private fun android.content.Context.clipboardText(): String? =
         ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
 
 /**
- * Renders one tmux session from the screen-level cache. The session (its relay
+ * Renders one tmux session from the app's [TerminalPool]. The session (its relay
  * WebSocket + emulator + scrollback) is owned by [holder] and outlives this
  * composable, so swiping away and back re-attaches a fresh TerminalView to the
  * still-connected session — TerminalSession.updateSize just resizes the existing
@@ -654,14 +630,13 @@ private fun SessionTerminal(holder: SessionHolder, ref: SessionRef, ctrl: Sticky
     val fontSize = prefs.terminalFontSizeSp
     val palette = remember(paletteName) { TerminalPalette.fromName(paletteName) }
 
-    // Detach the view on dispose but keep the session alive — it's owned by the
-    // screen-level cache and finished only when the whole screen closes.
+    // Detach the view on dispose but keep the session alive for the next one.
     DisposableEffect(session) {
-        onDispose { sessionClient.view = null }
+        onDispose {
+            sessionClient.view?.let { holder.topRow = it.topRow }
+            sessionClient.view = null
+        }
     }
-
-    // Pause/resume across screen-off/on is handled at the screen level (over
-    // the whole session cache), not per-page — see TerminalScreen.
 
     Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(
@@ -679,6 +654,7 @@ private fun SessionTerminal(holder: SessionHolder, ref: SessionRef, ctrl: Sticky
                     applyTextSize(fontSize)
                     setTypeface(Typeface.MONOSPACE)
                     setTerminalViewClient(ComposeTerminalViewClient(this, prefs, ctrl))
+                    setInitialTopRow(holder.topRow)
                     attachSession(session)
                     isFocusable = true
                     isFocusableInTouchMode = true
@@ -703,15 +679,6 @@ private fun SessionTerminal(holder: SessionHolder, ref: SessionRef, ctrl: Sticky
         )
     }
 }
-
-/**
- * Screen-scoped owner of a session's relay + client so it survives the pager
- * disposing and recreating its page during swipes.
- */
-private class SessionHolder(
-    val session: RelayTerminalSession,
-    val client: ViewBackedSessionClient,
-)
 
 /** Set the text size unless the view already has it: setting it rebuilds the renderer. */
 private fun TerminalView.applyTextSize(sp: Float) {
@@ -793,7 +760,7 @@ private class ComposeTerminalViewClient(
  * so the AndroidView actually invalidates and repaints. Without this the
  * emulator parses bytes happily but nothing visible ever changes.
  */
-private class ViewBackedSessionClient : TerminalSessionClient {
+internal class ViewBackedSessionClient : TerminalSessionClient {
     @Volatile var view: TerminalView? = null
 
     /** Palette last applied to the emulator. */

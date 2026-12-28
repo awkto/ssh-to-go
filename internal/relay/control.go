@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -52,6 +53,7 @@ const (
 	cmdPane                          // display-message reply: "<pane_id>" (active window changed)
 	cmdAlt                           // display-message reply: "<alternate_on>,<mouse flags...>" (0/1 each)
 	cmdSeam                          // display-message reply: "<cursor_x>,<cursor_y>,<pane_height>,<alternate_on>", right before cmdHistory
+	cmdSize                          // window size query after the first resize
 	cmdHistory                       // capture-pane reply: scrollback prefill
 	cmdRepaint                       // capture-pane reply: visible-frame repaint after a foreign resize
 	cmdCursor                        // display-message reply: "<cursor_x>,<cursor_y>" for repaint
@@ -84,6 +86,7 @@ type controlParser struct {
 	emit            func(data []byte)       // terminal bytes for the browser
 	onMeta          func(clientName string) // client_name learned (may be "")
 	onWindowChanged func()                  // active window changed; re-query pane
+	onHistory       func()                  // the history prefill has been emitted (may be empty)
 	onLayout        func(w, h int)          // window dimensions changed (%layout-change)
 }
 
@@ -127,6 +130,9 @@ func (p *controlParser) feedLine(line string) {
 		if isBlockEnd(line, p.blockTime, p.blockNum) {
 			p.inBlock = false
 			p.dispatchBlock(strings.HasPrefix(line, "%error"))
+			if p.blockKind == cmdHistory && p.onHistory != nil {
+				p.onHistory()
+			}
 			p.blockLines = nil
 			return
 		}
@@ -317,6 +323,13 @@ func (p *controlParser) dispatchBlock(isErr bool) {
 			p.onMeta(name)
 		}
 
+	case cmdSize:
+		if !isErr && len(lines) > 0 && p.onLayout != nil {
+			if w, h, ok := parseDims(strings.TrimSpace(lines[0])); ok {
+				p.onLayout(w, h)
+			}
+		}
+
 	case cmdPane:
 		if !isErr && len(lines) > 0 && strings.HasPrefix(lines[0], "%") {
 			p.paneID = strings.TrimSpace(lines[0])
@@ -457,7 +470,18 @@ func pasteCmds(target, text string) []string {
 // relayControlMode bridges a WebSocket to a tmux session via control mode.
 // Mirrors RelayWithOptions' lifecycle (kick channel, close codes, teardown)
 // but speaks the -C line protocol instead of relaying a PTY byte stream.
-func relayControlMode(ctx context.Context, ws *websocket.Conn, client *ssh.Client, sessionName, windowSize string, historyLimit int, hostName string) error {
+func relayControlMode(ctx context.Context, ws *websocket.Conn, client *ssh.Client, sessionName, windowSize string, opts Options) error {
+	historyLimit, hostName := opts.HistoryLimit, opts.Host
+
+	if opts.ExistingOnly {
+		// "=" matches the exact name; plain -t also takes a prefix.
+		_, err := sshutil.Exec(client, "tmux has-session -t "+tmuxQuote("="+sessionName))
+		var exit *ssh.ExitError
+		if errors.As(err, &exit) && exit.ExitStatus() == 1 {
+			return ws.Close(4000, "session ended")
+		}
+	}
+
 	// No PTY: control mode is a line protocol over pipes. A PTY would add
 	// input echo and CRLF translation that corrupt parsing.
 	session, err := client.NewSession()
@@ -532,6 +556,13 @@ func relayControlMode(ctx context.Context, ws *websocket.Conn, client *ssh.Clien
 		select {
 		case metaCh <- clientName:
 		default:
+		}
+	}
+	historyStart := "-"
+	if opts.Prefill > 0 {
+		historyStart = fmt.Sprintf("-%d", opts.Prefill)
+		parser.onHistory = func() {
+			_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"ready"}`))
 		}
 	}
 	parser.onWindowChanged = func() {
@@ -613,7 +644,7 @@ func relayControlMode(ctx context.Context, ws *websocket.Conn, client *ssh.Clien
 	// One command line, so no output can come between the cursor position and
 	// the capture. Each command still gets its own reply block.
 	parser.pushCmd(cmdSeam)
-	sendCmd(cmdHistory, fmt.Sprintf(`display-message -p -t %s "#{cursor_x},#{cursor_y},#{pane_height},#{alternate_on}" ; capture-pane -p -e -J -S - -E - -t %s`, target, target))
+	sendCmd(cmdHistory, fmt.Sprintf(`display-message -p -t %s "#{cursor_x},#{cursor_y},#{pane_height},#{alternate_on}" ; capture-pane -p -e -J -S %s -E - -t %s`, target, historyStart, target))
 
 	var wg sync.WaitGroup
 
@@ -715,9 +746,16 @@ func relayControlMode(ctx context.Context, ws *websocket.Conn, client *ssh.Clien
 				if json.Unmarshal(data, &msg) == nil && msg.Type == "resize" {
 					if msg.Cols > 0 && msg.Rows > 0 {
 						sizeMu.Lock()
+						first := clientW == 0
 						clientW, clientH = msg.Cols, msg.Rows
 						sizeMu.Unlock()
 						sendCmd(cmdIgnore, fmt.Sprintf("refresh-client -C %dx%d", msg.Cols, msg.Rows))
+						// A window another client already keeps at its own size
+						// doesn't change on our attach, so there is no
+						// %layout-change to learn that from.
+						if first && opts.Prefill > 0 {
+							sendCmd(cmdSize, fmt.Sprintf(`display-message -p -t %s "#{window_width}x#{window_height}"`, target))
+						}
 					}
 					continue
 				}

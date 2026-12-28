@@ -42,13 +42,19 @@ func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 	cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
 	rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
 
+	history, _ := strconv.Atoi(r.URL.Query().Get("history"))
+	existing := r.URL.Query().Get("existing") == "1"
+
 	log.Printf("terminal attached: host=%s session=%s mouse=%q mode=%q", hostName, sessionName, mouse, mode)
 
 	err = relay.RelayWithOptions(
 		r.Context(), ws,
 		hostCfg.DialAddress(), hostCfg.User, h.resolveKey(hostCfg),
 		sessionName, h.Settings.TmuxWindowSize(),
-		relay.Options{Cols: cols, Rows: rows, Mouse: mouse, Mode: mode, HistoryLimit: h.Settings.ScrollbackLines(), Host: hostName},
+		relay.Options{
+			Cols: cols, Rows: rows, Mouse: mouse, Mode: mode,
+			HistoryLimit: h.Settings.ScrollbackLines(), Prefill: history, ExistingOnly: existing, Host: hostName,
+		},
 	)
 	if err != nil {
 		log.Printf("relay error: %v", err)

@@ -75,7 +75,7 @@ fun SettingsTab(vm: HomeViewModel, state: HomeState, onAddServer: () -> Unit, mo
             "Remove ${p.name}?",
             "The app forgets its address and token. Nothing changes on the server. To add it back you need an API token.",
             "Remove",
-            onConfirm = { removing = null; app.profileStore.remove(p.id) },
+            onConfirm = { removing = null; app.terminals.closeAll(p.id); app.profileStore.remove(p.id) },
             onDismiss = { removing = null },
         )
     }

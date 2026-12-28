@@ -545,6 +545,24 @@ public final class TerminalView extends View {
         return mEmulator == null ? 1 : mEmulator.getScreen().getActiveRows() + mTopRow - mEmulator.mRows;
     }
 
+    /** The session has a new emulator with the same, newer content. Keeps the scroll position. */
+    public void onEmulatorReplaced() {
+        if (mTermSession == null || mEmulator == null || mTermSession.getEmulator() == mEmulator) return;
+        if (isSelectingText()) stopTextSelectionMode();
+        mEmulator = mTermSession.getEmulator();
+        if (mTerminalCursorBlinkerRunnable != null) mTerminalCursorBlinkerRunnable.setEmulator(mEmulator);
+        // Everything in it counts as just scrolled in; none of it is.
+        mEmulator.clearScrollCounter();
+        onScreenUpdated();
+    }
+
+    /** Where to start when the session gets attached, as from {@link #getTopRow()}. */
+    public void setInitialTopRow(int topRow) {
+        mInitialTopRow = topRow;
+    }
+
+    private int mInitialTopRow = 0;
+
     public void onScreenUpdated() {
         onScreenUpdated(false);
     }
@@ -1145,10 +1163,12 @@ public final class TerminalView extends View {
             if (mTerminalCursorBlinkerRunnable != null)
                 mTerminalCursorBlinkerRunnable.setEmulator(mEmulator);
 
-            mTopRow = 0;
+            mTopRow = mInitialTopRow;
+            mInitialTopRow = 0;
             mScrollOffsetPx = 0f;
             scrollTo(0, 0);
-            invalidate();
+            // Moves a restored position up by what came in meanwhile.
+            onScreenUpdated();
         }
     }
 

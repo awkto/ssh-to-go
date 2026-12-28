@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.sshtogo.android.SshToGoApplication
 import io.sshtogo.android.data.SessionRef
 import io.sshtogo.android.ui.tags.TagEditorDialog
 import io.sshtogo.android.ui.theme.statusColors
@@ -85,6 +86,14 @@ fun SessionActionsSheet(
     var asking by remember { mutableStateOf<Asking?>(null) }
     val report = { what: String, error: String? -> if (error != null) context.toast("$what failed: $error") }
 
+    val terminals = SshToGoApplication.instance.terminals
+    val opened = SshToGoApplication.instance.openedSessions
+    fun ended() {
+        onEnded()
+        terminals.close(vm.profile.id, ref)
+        opened.close(vm.profile.id, ref)
+    }
+
     if (item == null) {
         // Gone from the server while the sheet was open.
         LaunchedEffect(Unit) { onDismiss() }
@@ -95,7 +104,12 @@ fun SessionActionsSheet(
         Asking.RENAME -> return RenameDialog(ref.name, onDismiss = onDismiss) { name ->
             onDismiss()
             vm.rename(ref, name) { new, error ->
-                if (new != null) onRenamed(ref.copy(name = new)) else report("Rename", error)
+                if (new != null) {
+                    // Under the old name it must not reconnect.
+                    terminals.close(vm.profile.id, ref)
+                    onRenamed(ref.copy(name = new))
+                    opened.rename(vm.profile.id, ref, ref.copy(name = new))
+                } else report("Rename", error)
             }
         }
         Asking.TAGS -> return TagEditorDialog(
@@ -113,7 +127,7 @@ fun SessionActionsSheet(
             "Offload",
             onConfirm = {
                 onDismiss()
-                vm.offload(ref) { ok, error -> if (ok != null) onEnded() else report("Offload", error) }
+                vm.offload(ref) { ok, error -> if (ok != null) ended() else report("Offload", error) }
             },
             onDismiss = onDismiss,
         )
@@ -123,7 +137,7 @@ fun SessionActionsSheet(
             "Kill session",
             onConfirm = {
                 onDismiss()
-                vm.kill(ref) { ok, error -> if (ok != null) onEnded() else report("Kill", error) }
+                vm.kill(ref) { ok, error -> if (ok != null) ended() else report("Kill", error) }
             },
             onDismiss = onDismiss,
         )
