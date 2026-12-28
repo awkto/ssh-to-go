@@ -13,7 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,7 +52,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +59,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -95,7 +95,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -128,9 +127,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-private val SessionRefSaver = listSaver<SessionRef, String>(
+private val CurrentSaver = listSaver<SessionRef, String>(
     save = { listOf(it.host, it.name) },
     restore = { SessionRef(it[0], it[1]) },
+)
+
+/** For none too. */
+internal val SessionRefSaver = listSaver<SessionRef?, String>(
+    save = { if (it == null) emptyList() else listOf(it.host, it.name) },
+    restore = { if (it.isEmpty()) null else SessionRef(it[0], it[1]) },
 )
 
 /**
@@ -154,21 +159,23 @@ private class PagerDrag {
  *
  *  - Swipe sideways: the terminal follows the finger to the next or previous
  *    open session, or springs back.
- *  - Pull the top bar down, or tap the title: the terminal shrinks into a
- *    card and the list of open sessions shows behind it. Tap a session to
- *    switch, tap the card or push it up to return.
- *  - Back goes to the full session list. Sessions keep running.
+ *  - Pull the top bar down, or go back: the terminal slides off the page it
+ *    was opened from. Sessions keep running.
+ *  - Tap the title for the list of open sessions.
+ *
+ * [pull] is how far down it is: 0 = fills the screen, 1 = out of sight, where
+ * it also starts. [onGone] is called once it is, and removes it.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
-fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Unit) {
+internal fun TerminalScreen(profile: ServerProfile, initial: SessionRef, pull: MutableFloatState, onGone: () -> Unit) {
     val app = SshToGoApplication.instance
     val context = LocalContext.current
     val opened = app.openedSessions
     val vm = homeViewModel(profile)
     val scope = rememberCoroutineScope()
 
-    var current by rememberSaveable(stateSaver = SessionRefSaver) { mutableStateOf(initial) }
+    var current by rememberSaveable(stateSaver = CurrentSaver) { mutableStateOf(initial) }
     // Also after process death, when the opened set starts out empty.
     remember(profile.id) {
         opened.markOpened(profile.id, current)
@@ -201,45 +208,41 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
         current = ref
         ctrl.armed = false
     }
-    /** Leave [ref]: show another open session, or go back if it was the last one. */
+    /** Drop [ref] from the open ones: show another, or leave if it was the last one. */
     fun drop(ref: SessionRef) {
         val next = if (ref == current) neighbour(1) else current
         app.terminals.close(profile.id, ref)
         if (next == null) {
-            onBack()
+            onGone()
         } else if (next != current) {
             showNow(next)
         }
         opened.close(profile.id, ref)
     }
 
-    // 0 = terminal fills the screen, 1 = only its title bar is left at the
-    // bottom, under the open sessions. It never rests in between.
-    var pull by remember { mutableFloatStateOf(0f) }
     var pullJob by remember { mutableStateOf<Job?>(null) }
-    var overview by rememberSaveable { mutableStateOf(false) }
+    /** On its way out. The page behind can be used already. */
+    var leaving by remember { mutableStateOf(false) }
     var height by remember { mutableFloatStateOf(1f) }
-    var headerPx by remember { mutableFloatStateOf(0f) }
-    val statusBarPx by rememberUpdatedState(WindowInsets.statusBars.getTop(LocalDensity.current))
-    val navBarPx by rememberUpdatedState(WindowInsets.navigationBars.getBottom(LocalDensity.current))
-    // How much of the terminal stays visible when it is all the way down.
-    fun peekPx() = (headerPx - statusBarPx) * CARD_SCALE + navBarPx
-    fun travelPx() = (height - peekPx()).coerceAtLeast(1f)
+    val statusBarPx = WindowInsets.statusBars.getTop(LocalDensity.current)
     val imm = remember { context.getSystemService(InputMethodManager::class.java) }
     fun hideKeyboard() {
         holderOf(current)?.client?.view?.let { imm.hideSoftInputFromWindow(it.windowToken, 0) }
     }
-    fun settlePull(open: Boolean, velocity: Float = 0f) {
-        overview = open
-        if (open) hideKeyboard()
+    fun settlePull(leave: Boolean, velocity: Float = 0f) {
+        leaving = leave
+        if (leave) hideKeyboard()
         pullJob?.cancel()
         pullJob = scope.launch {
-            animate(pull, if (open) 1f else 0f, velocity, spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)) { v, _ ->
-                pull = v.coerceIn(0f, 1f)
-            }
+            animate(
+                pull.floatValue, if (leave) 1f else 0f, velocity,
+                spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.002f),
+            ) { v, _ -> pull.floatValue = v.coerceIn(0f, 1f) }
+            if (leave) onGone()
         }
     }
-    LaunchedEffect(Unit) { if (overview) pull = 1f }
+    val leave = { settlePull(leave = true) }
+    LaunchedEffect(Unit) { settlePull(leave = false) } // slide in
     val dragPull = Modifier.pointerInput(Unit) {
         // Fed with the distance covered: the header moves with the finger,
         // so positions measured inside it barely change.
@@ -254,16 +257,16 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
             val v = flickSpeed(velocity.calculateVelocity().y, travel, lastAt - startAt)
             // A flick decides by its direction, a slow drag by covering a
             // fifth of the way from where it started.
-            settlePull(open = if (abs(v) > flickPx) v > 0 else pull > if (overview) 0.8f else 0.2f, velocity = v / travelPx())
+            settlePull(leave = if (abs(v) > flickPx) v > 0 else pull.floatValue > 0.2f, velocity = v / height)
         }
         try {
             detectVerticalDragGestures(
-                onDragStart = { dragging = true; pullJob?.cancel(); velocity.resetTracking(); travel = 0f; startAt = 0L },
+                onDragStart = { dragging = true; leaving = false; pullJob?.cancel(); velocity.resetTracking(); travel = 0f; startAt = 0L },
                 onDragEnd = ::finish,
                 onDragCancel = ::finish,
             ) { change, dy ->
                 change.consume()
-                pull = (pull + dy / travelPx()).coerceIn(0f, 1f)
+                pull.floatValue = (pull.floatValue + dy / height).coerceIn(0f, 1f)
                 change.historical.forEach {
                     velocity.addPosition(it.uptimeMillis, Offset(0f, travel + it.position.y - change.previousPosition.y))
                 }
@@ -278,16 +281,17 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
         }
     }
 
-    BackHandler(enabled = overview) { settlePull(open = false) }
+    BackHandler(enabled = !leaving) { leave() }
     // Keys from a physical keyboard go to whatever has focus, which would
     // otherwise be the back arrow. Doesn't open the on-screen keyboard.
-    LaunchedEffect(current, overview) {
+    LaunchedEffect(current, leaving) {
         withFrameNanos {} // the view exists once the page has been laid out
-        if (!overview) holderOf(current)?.client?.view?.requestFocus()
+        if (!leaving) holderOf(current)?.client?.view?.requestFocus()
     }
 
     var menu by rememberSaveable { mutableStateOf(false) }
     var textMenu by rememberSaveable { mutableStateOf(false) }
+    var openMenu by rememberSaveable { mutableStateOf(false) }
     if (menu) {
         val ref = current
         SessionActionsSheet(
@@ -303,21 +307,28 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
         )
     }
     if (textMenu) TextSheet(current, onDismiss = { textMenu = false })
+    if (openMenu) {
+        OpenSessionsSheet(
+            vm, list, current,
+            onPick = { ref -> openMenu = false; if (ref != current) showNow(ref) },
+            onClose = { drop(it) },
+            onDismiss = { openMenu = false },
+        )
+    }
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .onSizeChanged { height = it.height.toFloat().coerceAtLeast(1f) },
     ) {
-        if (pull > 0f) {
-            OpenSessions(
-                vm, list, current,
-                onPick = { ref -> if (ref != current) showNow(ref); settlePull(open = false) },
-                onClose = { drop(it) },
-                onAll = onBack,
-                bottomSpace = with(LocalDensity.current) { peekPx().toDp() } + 16.dp,
-                modifier = Modifier.graphicsLayer { alpha = 0.3f + 0.7f * pull },
+        if (!leaving) {
+            // Shades the page behind, and keeps touches from it.
+            Box(
+                Modifier.fillMaxSize()
+                    .drawBehind { drawRect(Color.Black, alpha = 0.4f * (1f - pull.floatValue)) }
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+                    },
             )
         }
 
@@ -329,13 +340,14 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
                 // Only drawn smaller, not laid out again: resizing the
                 // terminal would resize the tmux window for everyone.
                 .graphicsLayer {
+                    val pull = pull.floatValue
                     val scale = 1f - (1f - CARD_SCALE) * pull
                     transformOrigin = TransformOrigin(0.5f, 0f)
                     scaleX = scale
                     scaleY = scale
                     // The card leaves out the strip behind the status bar.
                     val cut = statusBarPx * pull
-                    translationY = travelPx() * pull - cut * scale
+                    translationY = size.height * pull - cut * scale
                     shape = CardShape(cut, 28.dp.toPx() * pull)
                     clip = pull > 0f
                 }
@@ -424,9 +436,9 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
                             Modifier.fillMaxSize().graphicsLayer { translationX = drag.offset + place * drag.pageWidth },
                         ) {
                             TerminalHeader(
-                                ref, items[ref], list.indexOf(ref) + 1, list.size, dragPull.onSizeChanged { headerPx = it.height.toFloat() },
-                                onTitle = { settlePull(open = true) },
-                                onBack = onBack,
+                                ref, items[ref], list.indexOf(ref) + 1, list.size, dragPull,
+                                onTitle = { openMenu = true },
+                                onBack = leave,
                                 onText = { textMenu = true },
                                 onMenu = { menu = true },
                             )
@@ -454,24 +466,6 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
             )
         }
 
-        if (pull > 0.8f) {
-            // Behind the system's navigation bar: no cut-off terminal lines.
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth(CARD_SCALE)
-                    .height(with(LocalDensity.current) { navBarPx.toDp() })
-                    .graphicsLayer { alpha = (pull - 0.8f) * 5f }
-                    .background(MaterialTheme.colorScheme.surfaceContainer),
-            )
-        }
-        if (overview) {
-            // Over the card, so touches on it bring it back instead of
-            // reaching the terminal.
-            val top = with(LocalDensity.current) { travelPx().toDp() }
-            Box(
-                Modifier.padding(top = top).fillMaxSize().then(dragPull)
-                    .pointerInput(Unit) { detectTapGestures { settlePull(open = false) } },
-            )
-        }
     }
 }
 
@@ -514,7 +508,7 @@ private fun TerminalHeader(
         )
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "All sessions")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
             SessionTile(item?.icon ?: SessionIcon(), modifier = Modifier.padding(start = 2.dp, end = 6.dp))
             Column(
@@ -539,29 +533,28 @@ private fun TerminalHeader(
     }
 }
 
-/** The list behind the shrunken terminal. */
+/** The sessions a sideways swipe goes through. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OpenSessions(
+private fun OpenSessionsSheet(
     vm: HomeViewModel,
     list: List<SessionRef>,
     current: SessionRef,
     onPick: (SessionRef) -> Unit,
     onClose: (SessionRef) -> Unit,
-    onAll: () -> Unit,
-    bottomSpace: Dp,
-    modifier: Modifier = Modifier,
+    onDismiss: () -> Unit,
 ) {
     val state by vm.state.collectAsState()
     val now = remember(state) { System.currentTimeMillis() }
     val items: Map<SessionRef, SessionItem> = remember(state) { state.items.associateBy { it.ref } }
     val manyHosts = list.map { it.host }.distinct().size > 1
 
-    Column(modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Open sessions", fontSize = 21.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            TextButton(onClick = onAll) { Text("All sessions", color = statusColors.link) }
-        }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = bottomSpace)) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text(
+            "Open sessions", fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        )
+        LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
             items(list, key = { "${it.host}/${it.name}" }) { ref ->
                 val item = items[ref]
                 Row(

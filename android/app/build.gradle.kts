@@ -13,7 +13,7 @@ android {
         applicationId = "io.sshtogo.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 31
+        versionCode = 32
         versionName = project.findProperty("versionName")?.toString() ?: "0.12.0"
         vectorDrawables.useSupportLibrary = true
     }

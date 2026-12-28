@@ -5,31 +5,33 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import io.sshtogo.android.SshToGoApplication
+import io.sshtogo.android.data.ServerProfile
 import io.sshtogo.android.data.SessionRef
+import io.sshtogo.android.terminal.SessionRefSaver
 import io.sshtogo.android.terminal.TerminalScreen
 import io.sshtogo.android.ui.add.AddServerScreen
 import io.sshtogo.android.ui.home.HomeScreen
-import java.net.URLEncoder
 
 object Routes {
     const val AddServer = "servers/add"
 
-    /** The active server's sessions, hosts and settings. */
+    /** The active server's sessions, hosts and settings, and the terminal on top of them. */
     const val Home = "home"
-
-    const val Terminal = "terminal/{profileId}/{hostName}/{sessionName}"
-    fun terminal(profileId: String, ref: SessionRef): String {
-        fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
-        return "terminal/${enc(profileId)}/${enc(ref.host)}/${enc(ref.name)}"
-    }
 }
 
 @Composable
@@ -62,27 +64,39 @@ fun SshToGoApp() {
                     // Keyed on the server, so switching resets sheets and
                     // dialogs that belong to the previous one.
                     key(profile.id) {
-                        HomeScreen(
-                            profile = profile,
-                            onAddServer = { nav.navigate(Routes.AddServer) },
-                            onOpenSession = { nav.navigate(Routes.terminal(profile.id, it)) { launchSingleTop = true } },
-                        )
+                        HomeWithTerminal(profile, onAddServer = { nav.navigate(Routes.AddServer) })
                     }
                 }
             }
-            composable(Routes.Terminal) { entry ->
-                fun arg(name: String) = entry.arguments?.getString(name).orEmpty()
-                val profile = profiles.firstOrNull { it.id == arg("profileId") }
-                if (profile == null) {
-                    LaunchedEffect(Unit) { nav.popBackStack() }
-                } else {
-                    TerminalScreen(
-                        profile = profile,
-                        initial = SessionRef(arg("hostName"), arg("sessionName")),
-                        onBack = { nav.popBackStack(Routes.Home, inclusive = false) },
-                    )
-                }
-            }
+        }
+    }
+}
+
+/**
+ * The terminal is a card over the home screen: opening a session slides it up,
+ * pulling it down uncovers the page it was opened from, as it was left.
+ */
+@Composable
+private fun HomeWithTerminal(profile: ServerProfile, onAddServer: () -> Unit) {
+    var open by rememberSaveable(stateSaver = SessionRefSaver) { mutableStateOf<SessionRef?>(null) }
+    // Tells openings apart: the same session can be tapped while it slides away.
+    var openings by rememberSaveable { mutableIntStateOf(0) }
+    // How far the terminal is down: 0 = it fills the screen, 1 = gone.
+    val pull = remember { mutableFloatStateOf(if (open == null) 1f else 0f) }
+    val uncovered by remember { derivedStateOf { pull.floatValue > 0f } }
+    val pages = rememberSaveableStateHolder()
+
+    if (open == null || uncovered) {
+        // Not kept running behind the terminal; its state is.
+        pages.SaveableStateProvider("home") {
+            HomeScreen(profile, onAddServer, onOpenSession = { open = it; openings++ })
+        }
+    }
+    open?.let { ref ->
+        val opening = openings
+        key(opening) {
+            // Unless another one was opened in the meantime.
+            TerminalScreen(profile, ref, pull, onGone = { if (openings == opening) { pull.floatValue = 1f; open = null } })
         }
     }
 }
