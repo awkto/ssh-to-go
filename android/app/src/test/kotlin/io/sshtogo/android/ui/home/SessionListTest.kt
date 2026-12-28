@@ -8,6 +8,7 @@ import io.sshtogo.android.net.HostSessionEntry
 import io.sshtogo.android.net.HostState
 import io.sshtogo.android.net.MissingSession
 import io.sshtogo.android.net.TmuxSession
+import io.sshtogo.android.ui.icons.SessionIcon
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -41,16 +42,20 @@ class SessionListTest {
         val live = listOf(
             HostSessionEntry("pro", TmuxSession(
                 "api", created = "2026-12-20T10:00:00Z", activity = "2026-12-22T10:00:00+10:00",
-                lastOutput = "2026-12-22T01:00:00Z", state = "waiting", attachedClients = 2)),
+                lastOutput = "2026-12-22T01:00:00Z", state = "waiting", app = "claude", attachedClients = 2)),
             HostSessionEntry("pro", TmuxSession(
                 "old", created = "2026-12-20T10:00:00Z", lastOutput = "0001-01-01T00:00:00Z")),
         )
-        val hosts = listOf(HostState(HostConfig("pro"), missingSessions = listOf(MissingSession("pro", "parked"))))
+        val hosts = listOf(HostState(HostConfig("pro", icon = "server", iconColor = "teal"),
+            missingSessions = listOf(MissingSession("pro", "parked", command = "/usr/bin/codex --yolo"))))
         val icon = Json.parseToJsonElement("""{"starred":true,"tags":["work"],"icon":"x"}""").jsonObject
         val (api, old, parked) = sessionItems(live, hosts, mapOf("pro:api" to icon, "pro:parked" to icon))
         assertEquals(SessionGroup.NEEDS_YOU, api.group)
         assertTrue(api.starred)
         assertEquals(listOf("work"), api.tags)
+        assertEquals(listOf("claude", "", "codex"), listOf(api.app, old.app, parked.app))
+        assertEquals(SessionIcon("x", ""), api.icon)
+        assertEquals("no entry: the host's icon", SessionIcon("server", "teal"), old.icon)
         assertEquals("needs you 2m", api.statusText(api.sinceMs + 125_000))
         assertEquals(SessionGroup.IDLE, old.group)
         assertEquals("year-1 last_output falls back to created", old.createdMs, old.sinceMs)

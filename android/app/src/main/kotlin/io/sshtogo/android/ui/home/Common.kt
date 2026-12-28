@@ -62,6 +62,14 @@ fun Dot(color: Color, size: Int = 10) {
     Box(Modifier.size(size.dp).clip(CircleShape).background(color))
 }
 
+/** After a session's name. Nothing when it's idle, so a dot always means something. */
+@Composable
+fun StatusDot(group: SessionGroup?, modifier: Modifier = Modifier) {
+    if (group == SessionGroup.NEEDS_YOU || group == SessionGroup.WORKING) {
+        Box(modifier.padding(start = 7.dp)) { Dot(group.color(), 9) }
+    }
+}
+
 @Composable
 fun StarButton(starred: Boolean, onChange: (Boolean) -> Unit) {
     IconButton(onClick = { onChange(!starred) }) {

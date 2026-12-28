@@ -2,12 +2,12 @@
 
 Native Android client for [ssh-to-go](../README.md).
 
-- **Sessions**: favourites on top, or grouped by status (needs you, working, idle, offloaded), as a list or as thumbnails of their screens, with search, filters and sorting. Sessions that need you carry a badge. Hold a session, or tap ⋮, for rename, tags, duplicate, offload, kill and more.
+- **Sessions**: favourites on top, or grouped by status (needs you, working, idle, offloaded), as a list or as thumbnails of their screens, with search, filters and sorting. Sessions that need you carry a badge. Icons and colours are those set on the web, and can be changed from the session's menu. Hold a session, or tap ⋮, for rename, tags, duplicate, offload, kill and more.
 - **Terminal**: swipe sideways between open sessions; pull the top bar down for the list of open ones. Recently opened ones show at once: the last five stay connected, and ten keep their text. Has a key bar for Esc, Ctrl, arrows and paste.
 - **New session**: presets for Claude, OpenCode and Codex. Starts on the default host from Settings, else on the one last used.
 - **Hosts** and **Settings**, including several servers.
 
-Thumbnails need server v1.43 or later. Everything else works with older servers.
+Thumbnails need server v1.43 or later, and the name of the running program v1.45. Everything else works with older servers.
 
 ## Why a native app
 

@@ -118,7 +118,10 @@ import io.sshtogo.android.ui.home.TextSizeStepper
 import io.sshtogo.android.ui.home.color
 import io.sshtogo.android.ui.home.copyToClipboard
 import io.sshtogo.android.ui.home.homeViewModel
+import io.sshtogo.android.ui.home.StatusDot
 import io.sshtogo.android.ui.home.statusText
+import io.sshtogo.android.ui.icons.SessionIcon
+import io.sshtogo.android.ui.icons.SessionTile
 import io.sshtogo.android.ui.home.toast
 import io.sshtogo.android.ui.theme.statusColors
 import kotlinx.coroutines.Job
@@ -178,6 +181,10 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
     // Reconnect at once instead of waiting out a backoff. No-op when connected.
     LaunchedEffect(current) { app.terminals.shown(profile, current) }
     DisposableEffect(Unit) { onDispose { app.terminals.onLeft() } }
+
+    val sessions by vm.state.collectAsState()
+    PollWhileVisible(vm) // for the status dot in the title
+    val items = remember(sessions) { sessions.items.associateBy { it.ref } }
 
     val drag = remember { PagerDrag() }
     // Reads the set afresh: gesture handlers outlive the composition they
@@ -417,7 +424,7 @@ fun TerminalScreen(profile: ServerProfile, initial: SessionRef, onBack: () -> Un
                             Modifier.fillMaxSize().graphicsLayer { translationX = drag.offset + place * drag.pageWidth },
                         ) {
                             TerminalHeader(
-                                ref, list.indexOf(ref) + 1, list.size, dragPull.onSizeChanged { headerPx = it.height.toFloat() },
+                                ref, items[ref], list.indexOf(ref) + 1, list.size, dragPull.onSizeChanged { headerPx = it.height.toFloat() },
                                 onTitle = { settlePull(open = true) },
                                 onBack = onBack,
                                 onText = { textMenu = true },
@@ -488,6 +495,7 @@ private class CardShape(private val cut: Float, private val radius: Float) : Sha
 @Composable
 private fun TerminalHeader(
     ref: SessionRef,
+    item: SessionItem?,
     position: Int,
     count: Int,
     dragPull: Modifier,
@@ -508,11 +516,18 @@ private fun TerminalHeader(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "All sessions")
             }
+            SessionTile(item?.icon ?: SessionIcon(), modifier = Modifier.padding(start = 2.dp, end = 6.dp))
             Column(
                 Modifier.weight(1f).clickable(onClickLabel = "Show open sessions", onClick = onTitle)
                     .padding(horizontal = 4.dp, vertical = 6.dp),
             ) {
-                Text(ref.name, fontFamily = FontFamily.Monospace, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        ref.name, fontFamily = FontFamily.Monospace, fontSize = 16.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    )
+                    StatusDot(item?.group)
+                }
                 Text(
                     if (count > 1) "${ref.host} · $position of $count" else ref.host,
                     fontSize = 13.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -536,7 +551,6 @@ private fun OpenSessions(
     bottomSpace: Dp,
     modifier: Modifier = Modifier,
 ) {
-    PollWhileVisible(vm)
     val state by vm.state.collectAsState()
     val now = remember(state) { System.currentTimeMillis() }
     val items: Map<SessionRef, SessionItem> = remember(state) { state.items.associateBy { it.ref } }
@@ -554,12 +568,18 @@ private fun OpenSessions(
                     Modifier.fillMaxWidth().clickable { onPick(ref) }.heightIn(min = 60.dp).padding(start = 20.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Dot(item?.group?.color() ?: statusColors.idle)
-                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                        Text(ref.name, fontFamily = FontFamily.Monospace, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    SessionTile(item?.icon ?: SessionIcon())
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                ref.name, fontFamily = FontFamily.Monospace, fontSize = 16.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                            )
+                            StatusDot(item?.group)
+                        }
                         val status = item?.statusText(now) ?: "ended"
                         Text(
-                            if (manyHosts) "${ref.host} · $status" else status,
+                            listOfNotNull(ref.host.takeIf { manyHosts }, item?.app?.ifEmpty { null }, status).joinToString(" · "),
                             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

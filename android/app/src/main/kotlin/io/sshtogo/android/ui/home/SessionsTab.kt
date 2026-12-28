@@ -79,6 +79,7 @@ import io.sshtogo.android.SshToGoApplication
 import io.sshtogo.android.data.SessionGrouping
 import io.sshtogo.android.data.SessionRef
 import io.sshtogo.android.data.SessionSort
+import io.sshtogo.android.ui.icons.SessionTile
 import io.sshtogo.android.ui.tags.tagDotColor
 import io.sshtogo.android.ui.tags.tagHue
 import io.sshtogo.android.ui.tags.tagTextColor
@@ -208,7 +209,7 @@ fun SessionsTab(
                     }
                 }
                 else -> SessionGrid(
-                    vm, shown, state.tagColors, prefs.showThumbnails, now, resuming,
+                    vm, shown, state.tagColors, state.items.distinctBy { it.ref.host }.size > 1, prefs.showThumbnails, now, resuming,
                     view = "$filter/$query/${prefs.sessionSort}/${prefs.sessionGrouping}",
                     onOpen = { open(it) }, onStar = star, onActions = { actionsFor = it.ref },
                 )
@@ -335,6 +336,7 @@ private fun SessionGrid(
     vm: HomeViewModel,
     sections: List<SessionSection>,
     tagColors: Map<String, Int>,
+    manyHosts: Boolean,
     thumbnails: Boolean,
     now: Long,
     resuming: SessionRef?,
@@ -375,9 +377,9 @@ private fun SessionGrid(
             items(items, key = { "${it.offloaded}/${it.ref.host}/${it.ref.name}" }, contentType = { "session" }) { s ->
                 val busy = resuming == s.ref
                 if (thumbnails) {
-                    SessionTile(s, screens.text[s.ref], screens.unsupported, now, busy, onOpen, onStar, onActions)
+                    SessionCard(s, screens.text[s.ref], screens.unsupported, now, busy, onOpen, onStar, onActions)
                 } else {
-                    SessionRow(s, tagColors, now, busy, onOpen, onStar, onActions)
+                    SessionRow(s, tagColors, manyHosts, now, busy, onOpen, onStar, onActions)
                 }
             }
         }
@@ -422,6 +424,7 @@ private fun NeedsYouBadge(text: String, modifier: Modifier = Modifier) {
 private fun SessionRow(
     s: SessionItem,
     tagColors: Map<String, Int>,
+    manyHosts: Boolean,
     now: Long,
     busy: Boolean,
     onOpen: (SessionItem) -> Unit,
@@ -436,19 +439,27 @@ private fun SessionRow(
                 .heightIn(min = 64.dp).padding(start = 20.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Dot(s.group.color())
-            Column(Modifier.weight(1f).padding(start = 14.dp, top = 8.dp, bottom = 8.dp)) {
-                Text(
-                    s.ref.name, fontFamily = FontFamily.Monospace, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            SessionTile(s.icon)
+            Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (needsYou) s.ref.host else "${s.ref.host} · ${s.statusText(now)}", fontSize = 13.sp, maxLines = 1,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        s.ref.name, fontFamily = FontFamily.Monospace, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (needsYou) NeedsYouBadge(s.statusText(now), Modifier.padding(start = 8.dp))
+                    StatusDot(s.group)
+                }
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Servers before v1.45 don't tell the app.
+                    if (manyHosts || s.app.isEmpty()) {
+                        Text(
+                            s.ref.host, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
+                        )
+                    }
+                    if (s.app.isNotEmpty()) Text(s.app, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(end = 8.dp))
+                    if (needsYou) NeedsYouBadge(s.statusText(now))
+                    else Text(s.statusText(now), fontSize = 13.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     s.tags.take(3).forEach { tag ->
                         Text(
                             tag, fontSize = 13.sp, maxLines = 1, color = tagTextColor(tagHue(tag, tagColors)),
@@ -472,7 +483,7 @@ private fun SessionRow(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SessionTile(
+private fun SessionCard(
     s: SessionItem,
     screen: String?,
     unsupported: Boolean,
@@ -508,22 +519,24 @@ private fun SessionTile(
             )
             if (busy) CircularProgressIndicator(Modifier.size(22.dp).align(Alignment.Center), strokeWidth = 2.dp)
         }
-        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+        Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            SessionTile(s.icon, 20.dp)
+            Column(Modifier.weight(1f).padding(start = 8.dp, top = 8.dp, bottom = 8.dp)) {
                 Text(
                     s.ref.name, fontFamily = FontFamily.Monospace, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (needsYou) NeedsYouBadge(s.statusText(now))
-                    else {
+                    if (needsYou || s.group == SessionGroup.WORKING) {
                         Dot(s.group.color(), 8)
                         Spacer(Modifier.width(6.dp))
-                        Text(
-                            s.statusText(now), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
+                    // The badge of the list doesn't fit here.
+                    Text(
+                        if (needsYou) s.statusText(now).replace("needs you", "waiting") else s.statusText(now),
+                        fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (needsYou) statusColors.waiting else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             StarButton(s.starred) { onStar(s, it) }

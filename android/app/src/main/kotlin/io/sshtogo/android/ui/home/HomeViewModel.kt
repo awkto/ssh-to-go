@@ -23,6 +23,7 @@ import io.sshtogo.android.net.HostState
 import io.sshtogo.android.net.RenameSessionRequest
 import io.sshtogo.android.net.SshToGoClient
 import io.sshtogo.android.net.TagColorRequest
+import io.sshtogo.android.ui.icons.SessionIcon
 import io.sshtogo.android.ui.tags.normalizeTags
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -230,35 +231,37 @@ class HomeViewModel(val profile: ServerProfile) : ViewModel() {
     }
 
     fun setStarred(ref: SessionRef, on: Boolean, onError: (String) -> Unit) =
-        patchIcon(ref, "starred", JsonPrimitive(on), onError)
+        patchIcon(ref, mapOf("starred" to JsonPrimitive(on)), onError)
 
     fun setKeepAwake(ref: SessionRef, on: Boolean, onError: (String) -> Unit) =
-        patchIcon(ref, "keep_awake", JsonPrimitive(on), onError)
+        patchIcon(ref, mapOf("keep_awake" to JsonPrimitive(on)), onError)
 
     fun setTags(ref: SessionRef, tags: List<String>, onError: (String) -> Unit) =
-        patchIcon(ref, "tags", JsonArray(normalizeTags(tags).map { JsonPrimitive(it) }), onError)
+        patchIcon(ref, mapOf("tags" to JsonArray(normalizeTags(tags).map { JsonPrimitive(it) })), onError)
+
+    fun setIcon(ref: SessionRef, icon: SessionIcon, onError: (String) -> Unit) =
+        patchIcon(ref, mapOf("icon" to JsonPrimitive(icon.icon), "color" to JsonPrimitive(icon.color)), onError)
 
     /**
-     * Change one field of a session's icon entry. Shown at once and undone
+     * Change some fields of a session's icon entry. Shown at once and undone
      * if saving fails. The PUT replaces the whole entry, so it starts from a
      * fresh copy to keep every other field, including unknown ones.
      */
     private fun patchIcon(
         ref: SessionRef,
-        field: String,
-        value: JsonElement,
+        change: Map<String, JsonElement>,
         onError: (String) -> Unit,
     ) {
         val key = iconKey(ref)
         fun show(entry: JsonObject) = _state.update { it.copy(icons = it.icons + (key to entry)) }
         val before = _state.value.icons[key] ?: JsonObject(emptyMap())
-        show(JsonObject(before + (field to value)))
+        show(JsonObject(before + change))
         iconWritesPending++
         viewModelScope.launch {
             try {
                 iconLock.withLock {
                     val current = api.sessionIcons()[key] ?: JsonObject(emptyMap())
-                    api.setSessionIcon(ref.host, ref.name, JsonObject(current + (field to value)))
+                    api.setSessionIcon(ref.host, ref.name, JsonObject(current + change))
                 }
             } catch (e: CancellationException) {
                 throw e
