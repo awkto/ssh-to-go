@@ -1,5 +1,6 @@
 package io.sshtogo.android.terminal
 
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Intent
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -442,6 +444,7 @@ internal fun TerminalScreen(profile: ServerProfile, initial: SessionRef, pull: M
                                 ref, items[ref], list.indexOf(ref) + 1, list.size, dragPull,
                                 onTitle = { openMenu = true },
                                 onBack = leave,
+                                onLinks = { holderOf(ref)?.client?.view?.showVisibleLinks() },
                                 onText = { textMenu = true },
                                 onMenu = { menu = true },
                             )
@@ -498,6 +501,7 @@ private fun TerminalHeader(
     dragPull: Modifier,
     onTitle: () -> Unit,
     onBack: () -> Unit,
+    onLinks: () -> Unit,
     onText: () -> Unit,
     onMenu: () -> Unit,
 ) {
@@ -530,6 +534,7 @@ private fun TerminalHeader(
                     fontSize = 13.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            IconButton(onClick = onLinks) { Icon(Icons.Outlined.Link, contentDescription = "Links on screen") }
             IconButton(onClick = onText) { Icon(Icons.Outlined.TextFields, contentDescription = "Text size and theme") }
             IconButton(onClick = onMenu) { Icon(Icons.Filled.MoreVert, contentDescription = "Session actions") }
         }
@@ -704,6 +709,31 @@ private fun TerminalView.applyTextSize(sp: Float) {
     setTextSize(px)
 }
 
+private fun TerminalView.openWebLink(link: String) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link).normalizeScheme())
+        .addCategory(Intent.CATEGORY_BROWSABLE)
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        context.toast("No app available to open this link")
+    } catch (_: SecurityException) {
+        context.toast("Could not open this link")
+    }
+}
+
+private fun TerminalView.showVisibleLinks() {
+    val links = mEmulator?.visibleWebLinks(topRow).orEmpty()
+    if (links.isEmpty()) {
+        context.toast("No web links on screen")
+        return
+    }
+    AlertDialog.Builder(context)
+        .setTitle("Links on screen")
+        .setItems(links.toTypedArray()) { _, index -> openWebLink(links[index]) }
+        .setNegativeButton("Cancel", null)
+        .show()
+}
+
 /**
  * Bridges TerminalView's input events back into the session, and
  * translates pinch-zoom scale changes into actual font-size changes.
@@ -733,15 +763,7 @@ private class ComposeTerminalViewClient(
         val (column, row) = view.getColumnAndRow(e, true)
         val link = view.mEmulator?.webLinkAt(column, row)
         if (link != null) {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link).normalizeScheme())
-                .addCategory(Intent.CATEGORY_BROWSABLE)
-            try {
-                view.context.startActivity(intent)
-            } catch (_: ActivityNotFoundException) {
-                view.context.toast("No app available to open this link")
-            } catch (_: SecurityException) {
-                view.context.toast("Could not open this link")
-            }
+            view.openWebLink(link)
             return
         }
         // Bring up the soft keyboard.
@@ -760,7 +782,20 @@ private class ComposeTerminalViewClient(
 
     override fun onKeyDown(keyCode: Int, e: KeyEvent, s: TerminalSession): Boolean = false
     override fun onKeyUp(keyCode: Int, e: KeyEvent): Boolean = false
-    override fun onLongPress(event: MotionEvent): Boolean = false
+    override fun onLongPress(event: MotionEvent): Boolean {
+        if (view.isSelectingText) return false
+        val (column, row) = view.getColumnAndRow(event, true)
+        val link = view.mEmulator?.webLinkAt(column, row) ?: return false
+        val press = MotionEvent.obtain(event)
+        AlertDialog.Builder(view.context)
+            .setMessage(link)
+            .setPositiveButton("Open") { _, _ -> view.openWebLink(link) }
+            .setNegativeButton("Copy") { _, _ -> view.context.copyToClipboard(link) }
+            .setNeutralButton("Select text") { _, _ -> view.startTextSelectionMode(press) }
+            .setOnDismissListener { press.recycle() }
+            .show()
+        return true
+    }
 
     override fun readControlKey(): Boolean = ctrl.armed
     override fun readAltKey(): Boolean = false
