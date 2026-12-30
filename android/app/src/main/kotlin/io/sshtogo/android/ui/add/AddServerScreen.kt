@@ -125,8 +125,8 @@ fun AddServerScreen(
                                 baseUrl = baseUrl,
                                 token = token,
                             )
-                            val api = SshToGoClient.forProfile(tentative)
                             try {
+                                val api = SshToGoClient.forProfile(tentative)
                                 val me = api.me()
                                 if (!me.authenticated) {
                                     error = "Server reports unauthenticated"
