@@ -1,6 +1,9 @@
 package io.sshtogo.android.terminal
 
+import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Typeface
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -727,6 +730,20 @@ private class ComposeTerminalViewClient(
     }
 
     override fun onSingleTapUp(e: MotionEvent) {
+        val (column, row) = view.getColumnAndRow(e, true)
+        val link = view.mEmulator?.webLinkAt(column, row)
+        if (link != null) {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link).normalizeScheme())
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+            try {
+                view.context.startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                view.context.toast("No app available to open this link")
+            } catch (_: SecurityException) {
+                view.context.toast("Could not open this link")
+            }
+            return
+        }
         // Bring up the soft keyboard.
         val imm = view.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
             as? android.view.inputmethod.InputMethodManager
