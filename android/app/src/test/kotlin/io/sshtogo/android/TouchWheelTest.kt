@@ -22,6 +22,12 @@ class TouchWheelTest {
             term.append(bytes, bytes.size)
         }
         assertFalse(term.wantsTouchWheel())
+        // Inline Codex must keep local scrolling even with mouse flags set.
+        mode("1003h")
+        mode("1006h")
+        assertFalse(term.wantsTouchWheel())
+        mode("1003l")
+        mode("1006l")
         mode("1049h")
         assertFalse(term.wantsTouchWheel())
         mode("1003h")
