@@ -119,6 +119,9 @@ public final class TerminalEmulator {
     private static final int DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE = 1 << 6;
     /** DECSET 1002 - like 1000, but report moving mouse while pressed. */
     private static final int DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT = 1 << 7;
+    private static final int DECSET_BIT_MOUSE_TRACKING_ANY_EVENT = 1 << 13;
+    private static final int MOUSE_TRACKING_MODES = DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE
+        | DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT | DECSET_BIT_MOUSE_TRACKING_ANY_EVENT;
     /** DECSET 1004 - NOT implemented. */
     private static final int DECSET_BIT_SEND_FOCUS_EVENTS = 1 << 8;
     /** DECSET 1006 - SGR-like mouse protocol (the modern sane choice). */
@@ -278,13 +281,8 @@ public final class TerminalEmulator {
     }
 
     private void setDecsetinternalBit(int internalBit, boolean set) {
-        if (set) {
-            // The mouse modes are mutually exclusive.
-            if (internalBit == DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE) {
-                setDecsetinternalBit(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT, false);
-            } else if (internalBit == DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT) {
-                setDecsetinternalBit(DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE, false);
-            }
+        if (set && (internalBit & MOUSE_TRACKING_MODES) != 0) {
+            mCurrentDecSetFlags &= ~MOUSE_TRACKING_MODES;
         }
         if (set) {
             mCurrentDecSetFlags |= internalBit;
@@ -313,6 +311,8 @@ public final class TerminalEmulator {
                 return DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE;
             case 1002:
                 return DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT;
+            case 1003:
+                return DECSET_BIT_MOUSE_TRACKING_ANY_EVENT;
             case 1004:
                 return DECSET_BIT_SEND_FOCUS_EVENTS;
             case 1006:
@@ -494,13 +494,13 @@ public final class TerminalEmulator {
 
     /** If mouse events are being sent as escape codes to the terminal. */
     public boolean isMouseTrackingActive() {
-        // ssh-to-go: always report false. The remote tmux may have mouse mode on
-        // and will send DECSET 1000/1002 to enable mouse reporting, which the
-        // parser still records, but we never want our client to forward swipes
-        // back to tmux as wheel events — that re-introduces the row-quantised
-        // 5-lines-per-wheel behaviour we vendored this library to avoid. The
-        // client renders its own smooth scrollback locally.
+        // Keep taps and selection local even when forwarding wheel events.
         return false;
+    }
+
+    public boolean wantsTouchWheel() {
+        return isAlternateBufferActive() && isDecsetInternalBitSet(MOUSE_TRACKING_MODES)
+            && isDecsetInternalBitSet(DECSET_BIT_MOUSE_PROTOCOL_SGR);
     }
 
     private void setDefaultTabStops() {

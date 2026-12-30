@@ -203,12 +203,20 @@ public final class TerminalView extends View {
                         doScroll(e, deltaRows);
                     }
                 } else {
-                    // Touch input always drives the local pixel-precision scroll.
-                    // We never want to forward swipes to tmux's copy-mode wheel
-                    // handling (5 lines/event) or to inner TUI apps as arrow keys,
-                    // even when isAlternateBufferActive() / isMouseTrackingActive().
                     scrolledWithFinger = true;
-                    doSubScrollPixels(distanceY);
+                    if (mEmulator.wantsTouchWheel() && !isSelectingText()) {
+                        // Fullscreen apps such as Codex own their history. Never
+                        // fall back to doScroll's arrow keys in a prompt.
+                        distanceY += mScrollRemainder;
+                        int rows = (int) (distanceY / mRenderer.mFontLineSpacing);
+                        mScrollRemainder = distanceY - rows * mRenderer.mFontLineSpacing;
+                        int button = rows < 0 ? TerminalEmulator.MOUSE_WHEELUP_BUTTON
+                                              : TerminalEmulator.MOUSE_WHEELDOWN_BUTTON;
+                        for (int i = 0; i < Math.abs(rows); i++)
+                            sendMouseEventCode(e, button, true);
+                    } else {
+                        doSubScrollPixels(distanceY);
+                    }
                 }
                 return true;
             }
@@ -320,6 +328,7 @@ public final class TerminalView extends View {
 
             @Override
             public boolean onDown(float x, float y) {
+                mScrollRemainder = 0;
                 // Any touch immediately stops an in-flight fling — bump the
                 // generation so already-queued runnable ticks no-op, and
                 // abort the Scroller so its internal kinematics also stop.
