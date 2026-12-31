@@ -38,6 +38,11 @@ class TerminalLinksTest {
         assertNull(history.webLinkAt(12, top - 1))
     }
 
+    @Test fun linksRespectKeyboardViewport() {
+        val term = terminal("https://above.org\r\nhttps://visible.org\r\nhttps://below.org")
+        assertEquals(listOf("https://visible.org"), term.visibleWebLinks(1, 1))
+    }
+
     @Test fun punctuationAndWideCharacters() {
         val url = "https://example.org/a_(b)"
         val term = terminal("界 e\u0301 ($url). http://localhost:8080/#test")

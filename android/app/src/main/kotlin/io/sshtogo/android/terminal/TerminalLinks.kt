@@ -23,8 +23,8 @@ internal fun TerminalEmulator.webLinkAt(column: Int, row: Int): String? {
     return scanLinks(row, row, column).firstOrNull()
 }
 
-internal fun TerminalEmulator.visibleWebLinks(top: Int): List<String> =
-    scanLinks(top, minOf(top + mRows - 1, mRows - 1), null)
+internal fun TerminalEmulator.visibleWebLinks(top: Int, rows: Int = mRows): List<String> =
+    scanLinks(top, minOf(top + rows - 1, mRows - 1), null)
 
 /** Scan once per gesture. Preserve hard breaks until we know they are inside
  * a parenthesized Codex link. Never join arbitrary adjacent shell lines. */

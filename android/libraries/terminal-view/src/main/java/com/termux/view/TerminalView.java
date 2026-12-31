@@ -66,15 +66,48 @@ public final class TerminalView extends View {
     public static final int TERMINAL_CURSOR_BLINK_RATE_MIN = 100;
     public static final int TERMINAL_CURSOR_BLINK_RATE_MAX = 2000;
 
-    /** The top row of text to display. Ranges from -activeTranscriptRows to 0. */
+    /** The top row of text to display. Positive rows are possible when the keyboard covers the grid. */
     int mTopRow;
+    private int mLiveTopRow;
+    private int mKeyboardInset;
+    private boolean mKeepGrid;
+
+    /** Supplied with the layout that shortens this view. Full-screen programs
+     * need the actual smaller grid so their controls stay accessible. */
+    public void setKeyboardInset(int pixels) {
+        if (pixels > 0 && mKeyboardInset == 0) {
+            mKeepGrid = mEmulator != null && !mEmulator.isAlternateBufferActive();
+        }
+        mKeyboardInset = pixels;
+    }
+
+    public int getVisibleRows() {
+        return Math.max(1, (getHeight() - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
+    }
+
+    // Keep the prompt visible without sending a resize to the remote shell.
+    // A user reading history stays anchored to the same absolute buffer row.
+    private void updateViewport() {
+        boolean following = mTopRow == mLiveTopRow;
+        int covered = mKeepGrid && mKeyboardInset > 0 ? Math.max(0, mEmulator.mRows - getVisibleRows()) : 0;
+        // Leave room for status lines below the prompt. Do not chase
+        // cursor movement during redraws while it remains in the viewport.
+        int cursor = mEmulator.getCursorRow();
+        mLiveTopRow = Math.min(covered, Math.min(cursor, mLiveTopRow));
+        if (cursor >= mLiveTopRow + getVisibleRows())
+            mLiveTopRow = Math.min(covered, cursor - getVisibleRows() + 3);
+        if (following || mTopRow >= mLiveTopRow) {
+            mTopRow = mLiveTopRow;
+            mScrollOffsetPx = 0f;
+        }
+    }
     /**
      * Sub-row scroll offset in pixels, in the range [0, fontLineSpacing). Lets us scroll
      * smoothly between rows instead of snapping integer-row at a time. When > 0, the
      * top {@code mScrollOffsetPx} pixels of row {@code mTopRow} are clipped above the
      * top edge, and one extra row is rendered at the bottom edge.
      *
-     * Invariant: when {@code mTopRow == 0} (at the bottom of the buffer), this is 0.
+     * Invariant: when {@code mTopRow == mLiveTopRow} (at the bottom of the buffer), this is 0.
      */
     float mScrollOffsetPx;
     /**
@@ -285,8 +318,8 @@ public final class TerminalView extends View {
                     // bottom of the buffer, increasing into history).
                     final int lineSpacing = mRenderer.mFontLineSpacing;
                     if (lineSpacing <= 0) return true;
-                    final int maxScrollUpPx = mEmulator.getScreen().getActiveTranscriptRows() * lineSpacing;
-                    final int startScrollUpPx = Math.round(-mTopRow * (float) lineSpacing + mScrollOffsetPx);
+                    final int maxScrollUpPx = (mLiveTopRow + mEmulator.getScreen().getActiveTranscriptRows()) * lineSpacing;
+                    final int startScrollUpPx = Math.round((mLiveTopRow - mTopRow) * (float) lineSpacing - mScrollOffsetPx);
 
                     // Don't start a fling that's already hard against a boundary —
                     // Scroller still ticks for ~250ms in that case and yields tiny,
@@ -392,7 +425,7 @@ public final class TerminalView extends View {
      */
     public boolean attachSession(TerminalSession session) {
         if (session == mTermSession) return false;
-        mTopRow = 0;
+        mTopRow = mLiveTopRow = 0;
         mScrollOffsetPx = 0f;
 
         mTermSession = session;
@@ -546,7 +579,7 @@ public final class TerminalView extends View {
 
     @Override
     protected int computeVerticalScrollExtent() {
-        return mEmulator == null ? 1 : mEmulator.mRows;
+        return mEmulator == null ? 1 : Math.min(mEmulator.mRows, getVisibleRows());
     }
 
     @Override
@@ -579,6 +612,12 @@ public final class TerminalView extends View {
     public void onScreenUpdated(boolean skipScrolling) {
         if (mEmulator == null) return;
 
+        if (mKeyboardInset > 0 && mKeepGrid == mEmulator.isAlternateBufferActive()) {
+            // A program entered or left the alternate screen while typing.
+            mKeepGrid = !mEmulator.isAlternateBufferActive();
+            updateSize();
+        }
+        updateViewport();
         int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
         if (mTopRow < -rowsInHistory) {
             mTopRow = -rowsInHistory;
@@ -589,7 +628,7 @@ public final class TerminalView extends View {
         // Otherwise any live updates (claude's spinner, a clock, tmux status
         // refresh) repeatedly yank the view back to the cursor every few hundred
         // ms and make it impossible to stay scrolled up.
-        final boolean userScrolledBack = mTopRow < 0 || mScrollOffsetPx > 0f;
+        final boolean userScrolledBack = mTopRow < mLiveTopRow || mScrollOffsetPx > 0f;
 
         if (isSelectingText() || mEmulator.isAutoScrollDisabled() || userScrolledBack) {
 
@@ -616,12 +655,12 @@ public final class TerminalView extends View {
             }
         }
 
-        if (!skipScrolling && (mTopRow != 0 || mScrollOffsetPx != 0f)) {
+        if (!skipScrolling && (mTopRow != mLiveTopRow || mScrollOffsetPx != 0f)) {
             // Snap back to the bottom so new content is visible.
             if (mTopRow < -3) {
                 awakenScrollBars();
             }
-            mTopRow = 0;
+            mTopRow = mLiveTopRow;
             mScrollOffsetPx = 0f;
         }
 
@@ -717,7 +756,7 @@ public final class TerminalView extends View {
                 // e.g. less, which shifts to the alt screen without mouse handling.
                 handleKeyCode(up ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN, 0);
             } else {
-                mTopRow = Math.min(0, Math.max(-(mEmulator.getScreen().getActiveTranscriptRows()), mTopRow + (up ? -1 : 1)));
+                mTopRow = Math.min(mLiveTopRow, Math.max(-(mEmulator.getScreen().getActiveTranscriptRows()), mTopRow + (up ? -1 : 1)));
                 mScrollOffsetPx = 0f;
                 if (!awakenScrollBars()) invalidate();
             }
@@ -728,7 +767,7 @@ public final class TerminalView extends View {
      * Smooth pixel-precision scroll for finger drags and flings. {@code distanceYPx > 0}
      * scrolls content UP (toward newer / cursor); {@code < 0} scrolls into history.
      * Maintains the invariant that {@code mScrollOffsetPx} stays in [0, lineSpacing)
-     * and is forced to 0 when {@code mTopRow} reaches 0 (no fractional past the bottom).
+     * and is forced to 0 when {@code mTopRow} reaches the live viewport (no fractional past the bottom).
      */
     void doSubScrollPixels(float distanceYPx) {
         if (mEmulator == null || mRenderer == null) return;
@@ -748,10 +787,10 @@ public final class TerminalView extends View {
             mTopRow--;
         }
 
-        if (mTopRow > 0) {
-            mTopRow = 0;
+        if (mTopRow > mLiveTopRow) {
+            mTopRow = mLiveTopRow;
             mScrollOffsetPx = 0f;
-        } else if (mTopRow == 0 && mScrollOffsetPx > 0f) {
+        } else if (mTopRow == mLiveTopRow && mScrollOffsetPx > 0f) {
             mScrollOffsetPx = 0f;
         }
 
@@ -1158,7 +1197,7 @@ public final class TerminalView extends View {
     /** Check if the terminal size in rows and columns should be updated. */
     public void updateSize() {
         int viewWidth = getWidth();
-        int viewHeight = getHeight();
+        int viewHeight = getHeight() + (mKeepGrid ? mKeyboardInset : 0);
         if (viewWidth == 0 || viewHeight == 0 || mTermSession == null) return;
 
         // Set to 80 and 24 if you want to enable vttest.
@@ -1180,12 +1219,16 @@ public final class TerminalView extends View {
             if (mTerminalCursorBlinkerRunnable != null)
                 mTerminalCursorBlinkerRunnable.setEmulator(mEmulator);
 
+            mLiveTopRow = 0;
             mTopRow = anchor ? Math.min(0, top + history - mEmulator.getScreen().getActiveTranscriptRows()) : 0;
             mInitialTopRow = 0;
             if (mTopRow == 0) mScrollOffsetPx = 0f;
             scrollTo(0, 0);
             // Moves a restored position up by what came in meanwhile.
             onScreenUpdated();
+        } else {
+            updateViewport();
+            invalidate();
         }
     }
 
@@ -1202,16 +1245,17 @@ public final class TerminalView extends View {
 
             // Smooth-scroll: when we've scrolled a fractional row, shift the canvas
             // up by mScrollOffsetPx and render one extra row at the bottom so the
-            // translation doesn't expose a blank band. mTopRow == 0 forces offset to
+            // translation doesn't expose a blank band. The live viewport forces offset to
             // zero, so no extra row needed in that case.
-            if (mScrollOffsetPx > 0f && mTopRow < 0) {
+            int rows = Math.min(getVisibleRows(), mEmulator.mRows - mTopRow);
+            if (mScrollOffsetPx > 0f && mTopRow < mLiveTopRow) {
                 canvas.save();
                 canvas.translate(0f, -mScrollOffsetPx);
-                mRenderer.render(mEmulator, canvas, mTopRow, mEmulator.mRows + 1,
+                mRenderer.render(mEmulator, canvas, mTopRow, Math.min(rows + 1, mEmulator.mRows - mTopRow),
                     sel[0], sel[1], sel[2], sel[3]);
                 canvas.restore();
             } else {
-                mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
+                mRenderer.render(mEmulator, canvas, mTopRow, rows, sel[0], sel[1], sel[2], sel[3]);
             }
 
             // render the text selection handles
@@ -1224,7 +1268,7 @@ public final class TerminalView extends View {
     }
 
     private CharSequence getText() {
-        return mEmulator.getScreen().getSelectedText(0, mTopRow, mEmulator.mColumns, mTopRow + mEmulator.mRows);
+        return mEmulator.getScreen().getSelectedText(0, mTopRow, mEmulator.mColumns, Math.min(mEmulator.mRows, mTopRow + getVisibleRows()));
     }
 
     public int getCursorX(float x) {
@@ -1251,7 +1295,7 @@ public final class TerminalView extends View {
     }
 
     public void setTopRow(int mTopRow) {
-        this.mTopRow = mTopRow;
+        this.mTopRow = Math.min(mTopRow, mLiveTopRow);
     }
 
 

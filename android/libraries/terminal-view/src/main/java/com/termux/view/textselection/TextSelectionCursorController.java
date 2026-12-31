@@ -248,11 +248,8 @@ public class TextSelectionCursorController implements CursorController {
                     if (topRow < -scrollRows) {
                         topRow = -scrollRows;
                     }
-                } else if (mSelY1 >= topRow + terminalView.mEmulator.mRows) {
+                } else if (mSelY1 >= topRow + terminalView.getVisibleRows()) {
                     topRow++;
-                    if (topRow > 0) {
-                        topRow = 0;
-                    }
                 }
 
                 terminalView.setTopRow(topRow);
@@ -288,11 +285,8 @@ public class TextSelectionCursorController implements CursorController {
                     if (topRow < -scrollRows) {
                         topRow = -scrollRows;
                     }
-                } else if (mSelY2 >= topRow + terminalView.mEmulator.mRows) {
+                } else if (mSelY2 >= topRow + terminalView.getVisibleRows()) {
                     topRow++;
-                    if (topRow > 0) {
-                        topRow = 0;
-                    }
                 }
 
                 terminalView.setTopRow(topRow);

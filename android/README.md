@@ -15,7 +15,7 @@ The web UI works fine on desktop and is mostly OK on mobile *except* the termina
 
 - Rendering its own scrollback with finger-tracking + momentum scroll (does **not** forward swipes to tmux).
 - Custom `InputConnection` with no extracted-text mode, no autocorrect, plus an Esc/Ctrl/Tab/arrows accessory bar above the keyboard.
-- Sessions open and resume with the soft keyboard closed. Tap plain terminal text or the keyboard button to type. Keyboard animation sends only the final grid size to tmux.
+- Sessions open and resume with the soft keyboard closed. Tap plain terminal text or the keyboard button to type. In normal scrollback mode the keyboard reduces the visible area without resizing tmux. Full-screen apps still resize to fit.
 - Tabbed multi-terminal so you can flip between sessions without swapping browser tabs / native terminals.
 
 The backend stays the same — the app talks to `/api/...` and `/ws/{host}/{session}?mouse=off` exactly like a second client to your existing ssh-to-go server.

@@ -355,6 +355,11 @@ internal fun TerminalScreen(profile: ServerProfile, initial: SessionRef, pull: M
             )
         }
 
+        val density = LocalDensity.current
+        val keyboardPx = if (keyboardFor == current) {
+            (WindowInsets.imeAnimationTarget.getBottom(density) -
+                WindowInsets.navigationBars.getBottom(density)).coerceAtLeast(0)
+        } else 0
         val gapPx = with(LocalDensity.current) { 16.dp.toPx() }
         val flickPx = with(LocalDensity.current) { 500.dp.toPx() }
         Column(
@@ -375,11 +380,8 @@ internal fun TerminalScreen(profile: ServerProfile, initial: SessionRef, pull: M
                     clip = pull > 0f
                 }
                 .background(MaterialTheme.colorScheme.surfaceContainer)
-                // Each grid size is sent to tmux. Skip intermediate IME animation frames.
-                .windowInsetsPadding(
-                    if (keyboardFor == current) WindowInsets.imeAnimationTarget.union(WindowInsets.navigationBars)
-                    else WindowInsets.navigationBars,
-                ),
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = with(density) { keyboardPx.toDp() }),
         ) {
             Box(
                 Modifier
@@ -471,7 +473,7 @@ internal fun TerminalScreen(profile: ServerProfile, initial: SessionRef, pull: M
                                 onText = { textMenu = true },
                                 onMenu = { menu = true },
                             )
-                            SessionTerminal(remember { app.terminals.get(profile, ref) }, ref, ctrl) { showKeyboard(ref) }
+                            SessionTerminal(remember { app.terminals.get(profile, ref) }, ref, ctrl, keyboardPx) { showKeyboard(ref) }
                         }
                     }
                 }
@@ -663,7 +665,7 @@ private fun android.content.Context.clipboardText(): String? =
  * emulator, so the buffer re-renders instantly with no reconnect or replay.
  */
 @Composable
-private fun SessionTerminal(holder: SessionHolder, ref: SessionRef, ctrl: StickyCtrl, showKeyboard: () -> Unit) {
+private fun SessionTerminal(holder: SessionHolder, ref: SessionRef, ctrl: StickyCtrl, keyboardPx: Int, showKeyboard: () -> Unit) {
     val session = holder.session
     val sessionClient = holder.client
     // Read the per-session palette name from the state-backed prefs map so
@@ -706,6 +708,7 @@ private fun SessionTerminal(holder: SessionHolder, ref: SessionRef, ctrl: Sticky
                 }
             },
             update = { view ->
+                view.setKeyboardInset(keyboardPx)
                 view.applyTextSize(fontSize)
                 // The palette goes in through a shared default that each
                 // emulator copies, so set that, then reset this one's colours.
@@ -745,7 +748,7 @@ private fun TerminalView.openWebLink(link: String) {
 }
 
 private fun TerminalView.showVisibleLinks() {
-    val links = mEmulator?.visibleWebLinks(topRow).orEmpty()
+    val links = mEmulator?.visibleWebLinks(topRow, visibleRows).orEmpty()
     if (links.isEmpty()) {
         context.toast("No web links on screen")
         return
