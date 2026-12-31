@@ -1166,6 +1166,12 @@ public final class TerminalView extends View {
         int newRows = Math.max(4, (viewHeight - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
 
         if (mEmulator == null || (newColumns != mEmulator.mColumns || newRows != mEmulator.mRows)) {
+            // The keyboard changes how many rows fit. Rows crossing the screen
+            // boundary change transcript-relative coordinates, even on reattach.
+            TerminalEmulator previous = mTermSession.getEmulator();
+            int top = mEmulator == null ? mInitialTopRow : mTopRow;
+            boolean anchor = top < 0 && previous != null && previous.mColumns == newColumns;
+            int history = anchor ? previous.getScreen().getActiveTranscriptRows() : 0;
             mTermSession.updateSize(newColumns, newRows, (int) mRenderer.getFontWidth(), mRenderer.getFontLineSpacing());
             mEmulator = mTermSession.getEmulator();
             mClient.onEmulatorSet();
@@ -1174,9 +1180,9 @@ public final class TerminalView extends View {
             if (mTerminalCursorBlinkerRunnable != null)
                 mTerminalCursorBlinkerRunnable.setEmulator(mEmulator);
 
-            mTopRow = mInitialTopRow;
+            mTopRow = anchor ? Math.min(0, top + history - mEmulator.getScreen().getActiveTranscriptRows()) : 0;
             mInitialTopRow = 0;
-            mScrollOffsetPx = 0f;
+            if (mTopRow == 0) mScrollOffsetPx = 0f;
             scrollTo(0, 0);
             // Moves a restored position up by what came in meanwhile.
             onScreenUpdated();

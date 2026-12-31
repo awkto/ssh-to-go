@@ -29,7 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -96,6 +96,7 @@ import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,6 +105,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalView
@@ -231,8 +233,24 @@ internal fun TerminalScreen(profile: ServerProfile, initial: SessionRef, pull: M
     var height by remember { mutableFloatStateOf(1f) }
     val statusBarPx = WindowInsets.statusBars.getTop(LocalDensity.current)
     val imm = remember { context.getSystemService(InputMethodManager::class.java) }
+    val root = LocalView.current
+    // Ignore stale IME insets from the previous page until the user asks to type.
+    var keyboardFor by remember { mutableStateOf<SessionRef?>(null) }
+    fun showKeyboard(ref: SessionRef) {
+        holderOf(ref)?.client?.view?.let {
+            keyboardFor = ref
+            it.requestFocus()
+            imm.showSoftInput(it, 0)
+        }
+    }
     fun hideKeyboard() {
-        holderOf(current)?.client?.view?.let { imm.hideSoftInputFromWindow(it.windowToken, 0) }
+        keyboardFor = null
+        imm.hideSoftInputFromWindow(root.windowToken, 0)
+    }
+    // Keep hardware focus, but never carry a soft keyboard into another session.
+    LifecycleResumeEffect(current) {
+        hideKeyboard()
+        onPauseOrDispose { hideKeyboard() }
     }
     fun settlePull(leave: Boolean, velocity: Float = 0f) {
         leaving = leave
@@ -357,7 +375,11 @@ internal fun TerminalScreen(profile: ServerProfile, initial: SessionRef, pull: M
                     clip = pull > 0f
                 }
                 .background(MaterialTheme.colorScheme.surfaceContainer)
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+                // Each grid size is sent to tmux. Skip intermediate IME animation frames.
+                .windowInsetsPadding(
+                    if (keyboardFor == current) WindowInsets.imeAnimationTarget.union(WindowInsets.navigationBars)
+                    else WindowInsets.navigationBars,
+                ),
         ) {
             Box(
                 Modifier
@@ -396,6 +418,7 @@ internal fun TerminalScreen(profile: ServerProfile, initial: SessionRef, pull: M
                                     if (abs(dx) <= slop && abs(dy) <= slop) continue
                                     if (abs(dx) <= abs(dy) * 1.25f) break // the terminal's
                                     ours = true
+                                    hideKeyboard() // lay out the incoming page at full height
                                     drag.job?.cancel()
                                     // Caught mid-animation: carry on from the page it was heading for.
                                     drag.settlingTo?.let {
@@ -448,7 +471,7 @@ internal fun TerminalScreen(profile: ServerProfile, initial: SessionRef, pull: M
                                 onText = { textMenu = true },
                                 onMenu = { menu = true },
                             )
-                            SessionTerminal(remember { app.terminals.get(profile, ref) }, ref, ctrl)
+                            SessionTerminal(remember { app.terminals.get(profile, ref) }, ref, ctrl) { showKeyboard(ref) }
                         }
                     }
                 }
@@ -467,7 +490,7 @@ internal fun TerminalScreen(profile: ServerProfile, initial: SessionRef, pull: M
                 },
                 onKeyboard = {
                     if (imeVisible) hideKeyboard()
-                    else holderOf(current)?.client?.view?.let { it.requestFocus(); imm.showSoftInput(it, 0) }
+                    else showKeyboard(current)
                 },
             )
         }
@@ -640,7 +663,7 @@ private fun android.content.Context.clipboardText(): String? =
  * emulator, so the buffer re-renders instantly with no reconnect or replay.
  */
 @Composable
-private fun SessionTerminal(holder: SessionHolder, ref: SessionRef, ctrl: StickyCtrl) {
+private fun SessionTerminal(holder: SessionHolder, ref: SessionRef, ctrl: StickyCtrl, showKeyboard: () -> Unit) {
     val session = holder.session
     val sessionClient = holder.client
     // Read the per-session palette name from the state-backed prefs map so
@@ -674,7 +697,7 @@ private fun SessionTerminal(holder: SessionHolder, ref: SessionRef, ctrl: Sticky
                     setBackgroundColor(palette.backgroundColor)
                     applyTextSize(fontSize)
                     setTypeface(Typeface.MONOSPACE)
-                    setTerminalViewClient(ComposeTerminalViewClient(this, prefs, ctrl))
+                    setTerminalViewClient(ComposeTerminalViewClient(this, prefs, ctrl, showKeyboard))
                     setInitialTopRow(holder.topRow)
                     attachSession(session)
                     isFocusable = true
@@ -742,6 +765,7 @@ private class ComposeTerminalViewClient(
     private val view: TerminalView,
     private val prefs: AppPreferences,
     private val ctrl: StickyCtrl,
+    private val showKeyboard: () -> Unit,
 ) : TerminalViewClient {
 
     // TerminalView accumulates pinch scale into mScaleFactor and reports the
@@ -766,11 +790,7 @@ private class ComposeTerminalViewClient(
             view.openWebLink(link)
             return
         }
-        // Bring up the soft keyboard.
-        val imm = view.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
-            as? android.view.inputmethod.InputMethodManager
-        view.requestFocus()
-        imm?.showSoftInput(view, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        showKeyboard()
     }
 
     override fun shouldBackButtonBeMappedToEscape(): Boolean = false
